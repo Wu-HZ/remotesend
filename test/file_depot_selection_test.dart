@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,8 +102,13 @@ void main() {
       of: find.text(name),
       matching: find.byType(ListTile),
     );
-    final checkbox = find.descendant(of: tile, matching: find.byType(Checkbox));
-    return tester.widget<Checkbox>(checkbox).value!;
+    return tester.widget<ListTile>(tile).selected;
+  }
+
+  Color rowColor(WidgetTester tester, String name) {
+    final row = find.byKey(ValueKey('file-row-$name'));
+    final decoration = tester.widget<AnimatedContainer>(row).decoration;
+    return (decoration! as BoxDecoration).color!;
   }
 
   Future<void> swipe(WidgetTester tester, String name, double distance) async {
@@ -181,18 +189,28 @@ void main() {
     expect(selected(tester, 'folder'), isFalse);
   });
 
+  testWidgets('the checkbox is gone and selection highlights the entire row', (
+    tester,
+  ) async {
+    await show(tester);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(rowColor(tester, 'b.txt'), Colors.transparent);
+    final colors = Theme.of(tester.element(find.text('b.txt'))).colorScheme;
+    await swipe(tester, 'b.txt', 110);
+    expect(rowColor(tester, 'b.txt'), colors.primaryContainer);
+    expect(rowColor(tester, 'c.txt'), Colors.transparent);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    expect(rowColor(tester, 'b.txt'), Colors.transparent);
+  });
+
   testWidgets(
-    'checkbox can establish the anchor and clearing restores normal tapping',
+    'long press establishes selection and clearing restores tapping',
     (tester) async {
       await show(tester);
-      final tile = find.ancestor(
-        of: find.text('b.txt'),
-        matching: find.byType(ListTile),
-      );
-      await tester.tap(
-        find.descendant(of: tile, matching: find.byType(Checkbox)),
-      );
+      await tester.longPress(find.text('b.txt'));
       await tester.pumpAndSettle();
+      expect(selected(tester, 'b.txt'), isTrue);
       await swipe(tester, 'd.txt', 110);
       expect(selected(tester, 'c.txt'), isTrue);
       await tester.tap(find.byTooltip('清除选择'));
@@ -203,6 +221,35 @@ void main() {
       await tester.tap(find.text('folder'));
       await tester.pumpAndSettle();
       expect(container.read(fileListProvider).currentPath, 'folder');
+    },
+  );
+
+  testWidgets(
+    'desktop Ctrl/Cmd click and Shift click still allow mouse multi-select',
+    (tester) async {
+      await show(tester);
+      final modifier = Platform.isMacOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await tester.sendKeyDownEvent(modifier);
+      try {
+        await tester.tap(find.text('b.txt'));
+      } finally {
+        await tester.sendKeyUpEvent(modifier);
+      }
+      await tester.pumpAndSettle();
+      expect(selected(tester, 'b.txt'), isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      try {
+        await tester.tap(find.text('folder'));
+      } finally {
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      }
+      await tester.pumpAndSettle();
+      for (final name in ['b.txt', 'c.txt', 'd.txt', 'folder']) {
+        expect(selected(tester, name), isTrue, reason: name);
+      }
+      expect(container.read(fileListProvider).currentPath, isEmpty);
     },
   );
 

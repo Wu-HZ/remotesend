@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
@@ -972,6 +973,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     DownloadCacheState downloadCache,
   ) {
     final isDirectory = file.isDirectory;
+    final isSelected = _isFileSelected(file);
+    final colors = Theme.of(context).colorScheme;
 
     final item = GestureDetector(
       onSecondaryTapDown: (details) =>
@@ -979,50 +982,30 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       child: ListTile(
         dense: true,
         visualDensity: VisualDensity.compact,
-        leading: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Checkbox(
-              value: _isFileSelected(file),
-              visualDensity: VisualDensity.compact,
-              fillColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return Theme.of(context).colorScheme.primary;
-                }
-                return Theme.of(context).colorScheme.surfaceContainerLow;
-              }),
-              side: BorderSide(
-                color: Theme.of(
-                  context,
-                ).colorScheme.outlineVariant.withAlpha(160),
-              ),
-              onChanged: (selected) =>
-                  _toggleFileSelection(file, selected ?? false),
-            ),
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: isDirectory
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                isDirectory ? Icons.folder : _getFileIcon(file.name),
-                color: isDirectory
-                    ? Theme.of(context).colorScheme.primary
-                    : null,
-                size: 22,
-              ),
-            ),
-          ],
+        selected: isSelected,
+        selectedColor: colors.onPrimaryContainer,
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: isDirectory
+                ? colors.primaryContainer
+                : colors.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            isDirectory ? Icons.folder : _getFileIcon(file.name),
+            color: isSelected
+                ? colors.onPrimaryContainer
+                : (isDirectory ? colors.primary : null),
+            size: 22,
+          ),
         ),
         title: Text(file.name, overflow: TextOverflow.ellipsis),
         subtitle: Text(
           _buildSubtitle(l10n, file, downloadCache),
           style: TextStyle(
-            color: Theme.of(context).colorScheme.outline,
+            color: isSelected ? colors.onPrimaryContainer : colors.outline,
             fontSize: 12,
           ),
         ),
@@ -1030,11 +1013,16 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           onSelected: (value) => _handleFileAction(l10n, value, file),
           itemBuilder: (context) => _buildFileMenuItems(l10n, file),
         ),
+        onLongPress: () => _toggleFileSelection(file, !_isFileSelected(file)),
         onTap: () {
-          if (_selectedFileKeys.isNotEmpty) {
+          final keyboard = HardwareKeyboard.instance;
+          if (keyboard.isShiftPressed) {
+            _selectFileRange(file);
+          } else if (_selectedFileKeys.isNotEmpty ||
+              keyboard.isControlPressed ||
+              keyboard.isMetaPressed) {
             _toggleFileSelection(file, !_isFileSelected(file));
           } else if (isDirectory) {
-            _clearFileSelection();
             ref.read(fileListProvider.notifier).navigateToFolder(file.name);
           } else {
             _downloadFile(l10n, file);
@@ -1042,7 +1030,18 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         },
       ),
     );
-    final swipeableItem = _swipeSelectable(file, item);
+    final swipeableItem = _swipeSelectable(
+      file,
+      AnimatedContainer(
+        key: ValueKey('file-row-${_fileSelectionKey(file)}'),
+        duration: const Duration(milliseconds: 150),
+        decoration: BoxDecoration(
+          color: isSelected ? colors.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: item,
+      ),
+    );
 
     // Internal drag-and-drop is intended for desktop; mobile keeps the menu
     // actions to avoid conflicting with scrolling gestures.
