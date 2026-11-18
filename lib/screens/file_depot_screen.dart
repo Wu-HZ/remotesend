@@ -258,7 +258,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       builder: (context, constraints) {
         final showServerList =
             servers.length > 1 && constraints.maxWidth >= 650;
-        final showStorageInAppBar = constraints.maxWidth >= 560;
 
         return Scaffold(
           appBar: AppBar(
@@ -266,8 +265,15 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             surfaceTintColor: Colors.transparent,
             title: Row(
               children: [
-                if (canOperate && showStorageInAppBar)
-                  _buildStorageUsage(l10n, activeServer),
+                if (canOperate)
+                  Flexible(
+                    flex: 5,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: _buildStorageUsage(l10n, activeServer),
+                    ),
+                  ),
                 const Spacer(),
                 Column(
                   mainAxisSize: MainAxisSize.min,
@@ -351,11 +357,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                               if (!didPop) _clearFileSelection();
                             },
                             child: const SizedBox.shrink(),
-                          ),
-                        if (canOperate && !showStorageInAppBar)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: _buildStorageUsage(l10n, activeServer),
                           ),
                         // Connection warning banner
                         if (!canOperate)

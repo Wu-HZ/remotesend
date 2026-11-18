@@ -17,6 +17,7 @@ import 'package:remote_send/providers/download_path_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
 import 'package:remote_send/screens/file_preview_screen.dart';
+import 'package:remote_send/widgets/storage_usage_widget.dart';
 import 'package:remote_send/services/config_service.dart';
 import 'package:remote_send/services/webdav_exceptions.dart';
 import 'package:remote_send/services/webdav_service.dart';
@@ -110,8 +111,13 @@ void main() {
   });
   tearDown(() => container.dispose());
 
-  Future<void> show(WidgetTester tester, {bool isActive = true}) async {
-    tester.view.physicalSize = const Size(1100, 880);
+  Future<void> show(
+    WidgetTester tester, {
+    bool isActive = true,
+    Size size = const Size(1100, 880),
+    TargetPlatform? platform,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -119,6 +125,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: platform == null ? null : ThemeData(platform: platform),
           locale: const Locale('zh'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -308,6 +315,24 @@ void main() {
     expect(selected(tester, 'a.txt'), isFalse);
     expect(selected(tester, 'b.txt'), isFalse);
   });
+
+  testWidgets(
+    'storage usage and its delete button stay in the app bar on mobile',
+    (tester) async {
+      await show(
+        tester,
+        size: const Size(412, 860),
+        platform: TargetPlatform.android,
+      );
+      expect(tester.takeException(), isNull);
+      final storage = find.byType(StorageUsageWidget);
+      expect(storage, findsOneWidget);
+      expect(
+        find.ancestor(of: storage, matching: find.byType(AppBar)),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('an inactive file tab does not consume Back', (tester) async {
     await show(tester, isActive: false);
