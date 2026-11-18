@@ -254,7 +254,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       index: _selectedIndex,
       children: [
         TextBridgeScreen(isActive: _selectedIndex == 0),
-        const FileDepotScreen(),
+        FileDepotScreen(isActive: _selectedIndex == 1),
         const SettingsScreen(),
       ],
     );

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart' show HardwareKeyboard;
@@ -23,6 +22,7 @@ import '../providers/download_path_provider.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
+import '../widgets/file_swipe_selector.dart';
 import '../widgets/server_list_panel.dart';
 import '../widgets/storage_usage_widget.dart';
 import 'file_preview_screen.dart';
@@ -31,7 +31,10 @@ import 'transfer_queue_screen.dart';
 
 /// File Depot screen for uploading and downloading files via WebDAV.
 class FileDepotScreen extends ConsumerStatefulWidget {
-  const FileDepotScreen({super.key});
+  const FileDepotScreen({super.key, this.isActive = true});
+
+  /// IndexedStack keeps the screen alive; inactive tabs must not intercept Back.
+  final bool isActive;
 
   @override
   ConsumerState<FileDepotScreen> createState() => _FileDepotScreenState();
@@ -163,14 +166,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             ? null
             : _selectedFileKeys.last;
       }
-    });
-  }
-
-  void _selectAllFiles(List<RemoteFile> files) {
-    if (files.isEmpty) return;
-    setState(() {
-      _selectedFileKeys.addAll(files.map(_fileSelectionKey));
-      _lastSelectedFileKey = _fileSelectionKey(files.last);
     });
   }
 
@@ -348,6 +343,15 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                   Expanded(
                     child: Column(
                       children: [
+                        // A selected file tab consumes Back without shifting rows.
+                        if (widget.isActive && _selectedFileKeys.isNotEmpty)
+                          PopScope<void>(
+                            canPop: false,
+                            onPopInvokedWithResult: (didPop, _) {
+                              if (!didPop) _clearFileSelection();
+                            },
+                            child: const SizedBox.shrink(),
+                          ),
                         if (canOperate && !showStorageInAppBar)
                           Align(
                             alignment: Alignment.centerLeft,
@@ -846,8 +850,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     }
 
     final downloadCache = ref.watch(downloadCacheProvider);
-    final showClearSelection = _selectedFileKeys.length > 1;
-    final selectionRowCount = showClearSelection ? 1 : 0;
     final parentRowCount = fileListState.isAtRoot ? 0 : 1;
     final contentRowCount = fileListState.files.isEmpty
         ? 1
@@ -858,14 +860,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.only(bottom: 80),
-        itemCount: selectionRowCount + parentRowCount + contentRowCount,
+        itemCount: parentRowCount + contentRowCount,
         itemBuilder: (context, index) {
-          if (showClearSelection && index == 0) {
-            return _buildSelectionActionsItem(l10n, fileListState);
-          }
-
-          final contentIndex = index - selectionRowCount;
-          if (!fileListState.isAtRoot && contentIndex == 0) {
+          if (!fileListState.isAtRoot && index == 0) {
             return _buildParentDirectoryItem(l10n, fileListState);
           }
           if (fileListState.files.isEmpty) {
@@ -882,45 +879,10 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             );
           }
 
-          final fileIndex = fileListState.isAtRoot
-              ? contentIndex
-              : contentIndex - 1;
+          final fileIndex = fileListState.isAtRoot ? index : index - 1;
           final file = fileListState.files[fileIndex];
           return _buildFileItem(l10n, file, downloadCache);
         },
-      ),
-    );
-  }
-
-  Widget _buildSelectionActionsItem(
-    AppLocalizations l10n,
-    FileListState fileListState,
-  ) {
-    final allSelected =
-        fileListState.files.isNotEmpty &&
-        fileListState.files.every(_isFileSelected);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextButton.icon(
-              onPressed: allSelected
-                  ? null
-                  : () => _selectAllFiles(fileListState.files),
-              icon: const Icon(Icons.select_all),
-              label: Text(l10n.selectAll),
-            ),
-          ),
-          Expanded(
-            child: TextButton.icon(
-              onPressed: _clearFileSelection,
-              icon: const Icon(Icons.deselect),
-              label: Text(l10n.clearSelection),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -959,23 +921,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           child: item,
         );
       },
-    );
-  }
-
-  Widget _swipeSelectable(RemoteFile file, Widget child) {
-    var swipeDistance = 0.0;
-    return GestureDetector(
-      // Touch swipes select; desktop mouse drags still move files/folders.
-      supportedDevices: const {
-        PointerDeviceKind.touch,
-        PointerDeviceKind.stylus,
-      },
-      onHorizontalDragStart: (_) => swipeDistance = 0,
-      onHorizontalDragUpdate: (details) => swipeDistance += details.delta.dx,
-      onHorizontalDragEnd: (_) {
-        if (swipeDistance.abs() >= 40) _selectFileRange(file);
-      },
-      child: child,
     );
   }
 
@@ -1045,14 +990,14 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         },
       ),
     );
-    final swipeableItem = _swipeSelectable(
-      file,
-      AnimatedContainer(
+    final swipeableItem = FileSwipeSelector(
+      key: ValueKey('file-swipe-${_fileSelectionKey(file)}'),
+      onSwipe: () => _selectFileRange(file),
+      child: AnimatedContainer(
         key: ValueKey('file-row-${_fileSelectionKey(file)}'),
         duration: const Duration(milliseconds: 150),
         decoration: BoxDecoration(
           color: isSelected ? colors.primaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
         ),
         child: item,
       ),

@@ -110,7 +110,7 @@ void main() {
   });
   tearDown(() => container.dispose());
 
-  Future<void> show(WidgetTester tester) async {
+  Future<void> show(WidgetTester tester, {bool isActive = true}) async {
     tester.view.physicalSize = const Size(1100, 880);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -118,11 +118,11 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(
-          locale: Locale('zh'),
+        child: MaterialApp(
+          locale: const Locale('zh'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: FileDepotScreen(),
+          home: FileDepotScreen(isActive: isActive),
         ),
       ),
     );
@@ -254,6 +254,69 @@ void main() {
     expect(selected(tester, 'folder'), isFalse);
   });
 
+  testWidgets('horizontal swipes visibly move and spring the file row back', (
+    tester,
+  ) async {
+    await show(tester);
+    final row = find.byKey(const ValueKey('file-row-b.txt'));
+    final initialX = tester.getTopLeft(row).dx;
+    for (final dx in [100.0, -100.0]) {
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('b.txt')),
+      );
+      await gesture.moveBy(Offset(dx, 0));
+      await tester.pump();
+      final draggedX = tester.getTopLeft(row).dx;
+      if (dx > 0) {
+        expect(draggedX, greaterThan(initialX + 10));
+      } else {
+        expect(draggedX, lessThan(initialX - 10));
+      }
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.getTopLeft(row).dx, isNot(initialX));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(row).dx, closeTo(initialX, 0.01));
+    }
+    expect(selected(tester, 'b.txt'), isTrue);
+  });
+
+  testWidgets('selecting multiple files never inserts a new list row', (
+    tester,
+  ) async {
+    await show(tester);
+    final initialY = tester.getTopLeft(find.text('folder')).dy;
+    await swipe(tester, 'b.txt', 110);
+    await tester.tap(find.text('c.txt'));
+    await tester.pumpAndSettle();
+    expect(find.text('全选'), findsNothing);
+    expect(find.byIcon(Icons.select_all), findsNothing);
+    expect(tester.getTopLeft(find.text('folder')).dy, closeTo(initialY, 0.01));
+  });
+
+  testWidgets('Back clears selection without leaving the file screen', (
+    tester,
+  ) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    expect(selected(tester, 'b.txt'), isTrue);
+    await Navigator.of(tester.element(find.byType(FileDepotScreen))).maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byType(FileDepotScreen), findsOneWidget);
+    expect(selected(tester, 'a.txt'), isFalse);
+    expect(selected(tester, 'b.txt'), isFalse);
+  });
+
+  testWidgets('an inactive file tab does not consume Back', (tester) async {
+    await show(tester, isActive: false);
+    await swipe(tester, 'a.txt', 110);
+    await Navigator.of(tester.element(find.byType(FileDepotScreen))).maybePop();
+    await tester.pumpAndSettle();
+    expect(selected(tester, 'a.txt'), isTrue);
+  });
+
   testWidgets('the checkbox is gone and selection highlights the entire row', (
     tester,
   ) async {
@@ -263,6 +326,18 @@ void main() {
     final colors = Theme.of(tester.element(find.text('b.txt'))).colorScheme;
     await swipe(tester, 'b.txt', 110);
     expect(rowColor(tester, 'b.txt'), colors.primaryContainer);
+    final row = find.byKey(const ValueKey('file-row-b.txt'));
+    final list = find.byType(ListView).first;
+    final decoration = tester.widget<AnimatedContainer>(row).decoration;
+    expect((decoration! as BoxDecoration).borderRadius, isNull);
+    expect(
+      tester.getTopLeft(row).dx,
+      closeTo(tester.getTopLeft(list).dx, 0.01),
+    );
+    expect(
+      tester.getSize(row).width,
+      closeTo(tester.getSize(list).width, 0.01),
+    );
     expect(rowColor(tester, 'c.txt'), Colors.transparent);
     await tester.tap(find.text('b.txt'));
     await tester.pumpAndSettle();
