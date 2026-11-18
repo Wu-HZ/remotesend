@@ -43,6 +43,13 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   String? _lastSelectedFileKey;
   bool _fabVisible = true;
 
+  bool get _usesMouseDrags {
+    final platform = Theme.of(context).platform;
+    return platform == TargetPlatform.windows ||
+        platform == TargetPlatform.linux ||
+        platform == TargetPlatform.macOS;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -205,6 +212,21 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     }
   }
 
+  Widget _buildStorageUsage(AppLocalizations l10n, ServerConfig? server) {
+    return StorageUsageWidget(
+      provider: filesStorageUsageProvider,
+      clearDescription: l10n.clearAllFiles(server?.name ?? ''),
+      onClear: () async {
+        final service = ref.read(webDavFilesServiceProvider);
+        final result = await service.clearAllFiles();
+        if (result.isSuccess) {
+          ref.read(fileListProvider.notifier).refresh();
+        }
+        return result.isSuccess;
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -241,6 +263,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       builder: (context, constraints) {
         final showServerList =
             servers.length > 1 && constraints.maxWidth >= 650;
+        final showStorageInAppBar = constraints.maxWidth >= 560;
 
         return Scaffold(
           appBar: AppBar(
@@ -248,21 +271,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             surfaceTintColor: Colors.transparent,
             title: Row(
               children: [
-                if (canOperate)
-                  StorageUsageWidget(
-                    provider: filesStorageUsageProvider,
-                    clearDescription: l10n.clearAllFiles(
-                      activeServer?.name ?? '',
-                    ),
-                    onClear: () async {
-                      final service = ref.read(webDavFilesServiceProvider);
-                      final result = await service.clearAllFiles();
-                      if (result.isSuccess) {
-                        ref.read(fileListProvider.notifier).refresh();
-                      }
-                      return result.isSuccess;
-                    },
-                  ),
+                if (canOperate && showStorageInAppBar)
+                  _buildStorageUsage(l10n, activeServer),
                 const Spacer(),
                 Column(
                   mainAxisSize: MainAxisSize.min,
@@ -338,6 +348,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                   Expanded(
                     child: Column(
                       children: [
+                        if (canOperate && !showStorageInAppBar)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: _buildStorageUsage(l10n, activeServer),
+                          ),
                         // Connection warning banner
                         if (!canOperate)
                           _buildWarningBanner(
@@ -926,10 +941,6 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       },
     );
 
-    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
-      return item;
-    }
-
     return DragTarget<RemoteFile>(
       onWillAcceptWithDetails: (details) => true,
       onAcceptWithDetails: (details) =>
@@ -1014,7 +1025,10 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           onSelected: (value) => _handleFileAction(l10n, value, file),
           itemBuilder: (context) => _buildFileMenuItems(l10n, file),
         ),
-        onLongPress: () => _toggleFileSelection(file, !_isFileSelected(file)),
+        // A phone long press begins a drag; a stationary hold still selects it.
+        onLongPress: _usesMouseDrags
+            ? () => _toggleFileSelection(file, !_isFileSelected(file))
+            : null,
         onTap: () {
           final keyboard = HardwareKeyboard.instance;
           if (keyboard.isShiftPressed) {
@@ -1044,18 +1058,22 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       ),
     );
 
-    // Internal drag-and-drop is intended for desktop; mobile keeps the menu
-    // actions to avoid conflicting with scrolling gestures.
-    if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
-      return swipeableItem;
-    }
-
-    final draggable = Draggable<RemoteFile>(
-      data: file,
-      feedback: _buildDragFeedback(l10n, file),
-      childWhenDragging: Opacity(opacity: 0.35, child: swipeableItem),
-      child: swipeableItem,
-    );
+    final draggable = _usesMouseDrags
+        ? Draggable<RemoteFile>(
+            data: file,
+            feedback: _buildDragFeedback(l10n, file),
+            childWhenDragging: Opacity(opacity: 0.35, child: swipeableItem),
+            child: swipeableItem,
+          )
+        : LongPressDraggable<RemoteFile>(
+            data: file,
+            feedback: _buildDragFeedback(l10n, file),
+            childWhenDragging: Opacity(opacity: 0.35, child: swipeableItem),
+            child: swipeableItem,
+            onDragStarted: () {
+              if (_selectedFileKeys.isEmpty) _toggleFileSelection(file, true);
+            },
+          );
 
     if (!isDirectory) return draggable;
 
