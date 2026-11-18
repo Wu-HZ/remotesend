@@ -489,6 +489,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get downloadFailed => '下载失败';
 
   @override
+  String get filePreviewFailed => '无法预览此文件，请检查连接或下载后查看。';
+
+  @override
+  String filePreviewTooLarge(String limit) {
+    return '文件超过 $limit 的预览上限，请下载后查看。';
+  }
+
+  @override
+  String get filePreviewTextEncoding => '仅支持预览 UTF-8 或 UTF-16 文本，请下载后查看。';
+
+  @override
   String downloadedFolderWithCount(Object name, Object count) {
     return '已下载文件夹 $name（$count个文件）';
   }

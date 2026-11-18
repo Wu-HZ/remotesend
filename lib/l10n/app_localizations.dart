@@ -948,6 +948,24 @@ abstract class AppLocalizations {
   /// **'Download failed'**
   String get downloadFailed;
 
+  /// No description provided for @filePreviewFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not preview this file. Check the connection or download it.'**
+  String get filePreviewFailed;
+
+  /// No description provided for @filePreviewTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'This file exceeds the {limit} preview limit. Download it instead.'**
+  String filePreviewTooLarge(String limit);
+
+  /// No description provided for @filePreviewTextEncoding.
+  ///
+  /// In en, this message translates to:
+  /// **'Only UTF-8 or UTF-16 text can be previewed. Download this file instead.'**
+  String get filePreviewTextEncoding;
+
   /// No description provided for @downloadedFolderWithCount.
   ///
   /// In en, this message translates to:

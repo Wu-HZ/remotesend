@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -10,8 +13,10 @@ import 'package:remote_send/models/app_config.dart';
 import 'package:remote_send/models/server_config.dart';
 import 'package:remote_send/providers/camera_capture_provider.dart';
 import 'package:remote_send/providers/config_provider.dart';
+import 'package:remote_send/providers/download_path_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
+import 'package:remote_send/screens/file_preview_screen.dart';
 import 'package:remote_send/services/config_service.dart';
 import 'package:remote_send/services/webdav_exceptions.dart';
 import 'package:remote_send/services/webdav_service.dart';
@@ -29,8 +34,33 @@ class _Connected extends ConnectionNotifier {
 }
 
 class _Files extends WebDavService {
+  final previewPaths = <String>[];
+  bool includeNestedFile = false;
+
+  @override
+  Future<WebDavResult<Uint8List>> readFilePreview(
+    String remoteName, {
+    required int maxBytes,
+    CancelToken? cancelToken,
+  }) async {
+    previewPaths.add(remoteName);
+    return WebDavResult.success(
+      Uint8List.fromList(utf8.encode('preview text')),
+    );
+  }
+
   @override
   Future<WebDavResult<List<RemoteFile>>> listFiles([String? subPath]) async {
+    if (subPath == 'folder' && includeNestedFile) {
+      return const WebDavResult.success([
+        RemoteFile(
+          name: 'nested.txt',
+          path: '/RemoteSend/Files/folder/nested.txt',
+          size: 3,
+          isDirectory: false,
+        ),
+      ]);
+    }
     if (subPath != null && subPath.isNotEmpty) {
       return const WebDavResult.success([]);
     }
@@ -50,6 +80,7 @@ class _Files extends WebDavService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late ProviderContainer container;
+  late _Files service;
   final server = ServerConfig(
     id: 'files',
     name: 'Files',
@@ -60,7 +91,7 @@ void main() {
   );
 
   setUp(() {
-    final service = _Files();
+    service = _Files();
     container = ProviderContainer(
       overrides: [
         configProvider.overrideWith(
@@ -70,6 +101,7 @@ void main() {
         ),
         cameraSupportedProvider.overrideWithValue(false),
         webDavFilesServiceProvider.overrideWithValue(service),
+        downloadSourceServiceProvider.overrideWithValue((server) => service),
         filesConnectionStatusProvider.overrideWith(
           (ref) => _Connected(service),
         ),
@@ -115,6 +147,39 @@ void main() {
     await tester.drag(find.text(name), Offset(distance, 0));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'a normal tap previews text but taps in selection mode never open it',
+    (tester) async {
+      await show(tester);
+      await tester.tap(find.text('a.txt'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FilePreviewScreen), findsOneWidget);
+      expect(find.text('preview text'), findsOneWidget);
+      expect(service.previewPaths, ['a.txt']);
+      Navigator.of(tester.element(find.byType(FilePreviewScreen))).pop();
+      await tester.pumpAndSettle();
+      await swipe(tester, 'b.txt', 110);
+      await tester.tap(find.text('c.txt'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FilePreviewScreen), findsNothing);
+      expect(service.previewPaths, ['a.txt']);
+      expect(selected(tester, 'c.txt'), isTrue);
+    },
+  );
+
+  testWidgets('previewing a file in a folder uses its full remote path', (
+    tester,
+  ) async {
+    service.includeNestedFile = true;
+    await show(tester);
+    await tester.tap(find.text('folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('nested.txt'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilePreviewScreen), findsOneWidget);
+    expect(service.previewPaths, ['folder/nested.txt']);
+  });
 
   testWidgets(
     'swipe starts selection, taps toggle and last deselection restores opening',

@@ -241,6 +241,19 @@ void main() {
     expect(complete(), isTrue);
   }
 
+  Future<void> downloadReportFromMenu(WidgetTester tester) async {
+    final row = find.ancestor(
+      of: find.text('report.txt'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(PopupMenuButton<String>)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载').last);
+    await tester.pump();
+  }
+
   testWidgets('顶部打开当前服务器子目录', (tester) async {
     await show(tester, const FileDepotScreen());
     await tester.runAsync(() async {
@@ -267,7 +280,7 @@ void main() {
           .markDownloaded(serverId: 'a', file: file, localPath: old.path);
     });
     await show(tester, const FileDepotScreen());
-    await tester.tap(find.text('report.txt'));
+    await downloadReportFromMenu(tester);
     await waitFor(tester, () => find.text('打开文件夹').evaluate().isNotEmpty);
     await tester.pumpAndSettle();
     await tester.tap(find.text('打开文件夹'));
@@ -288,7 +301,7 @@ void main() {
     });
     addTearDown(subscription.close);
     await show(tester, const FileDepotScreen());
-    await tester.tap(find.text('report.txt'));
+    await downloadReportFromMenu(tester);
     await waitFor(tester, () => paths.started.isCompleted);
     config.select('b');
     paths.gate!.complete();

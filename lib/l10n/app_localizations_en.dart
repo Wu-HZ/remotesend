@@ -515,6 +515,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get downloadFailed => 'Download failed';
 
   @override
+  String get filePreviewFailed =>
+      'Could not preview this file. Check the connection or download it.';
+
+  @override
+  String filePreviewTooLarge(String limit) {
+    return 'This file exceeds the $limit preview limit. Download it instead.';
+  }
+
+  @override
+  String get filePreviewTextEncoding =>
+      'Only UTF-8 or UTF-16 text can be previewed. Download this file instead.';
+
+  @override
   String downloadedFolderWithCount(Object name, Object count) {
     return 'Downloaded folder \"$name\" ($count files)';
   }

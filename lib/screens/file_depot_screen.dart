@@ -25,6 +25,7 @@ import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
 import '../widgets/server_list_panel.dart';
 import '../widgets/storage_usage_widget.dart';
+import 'file_preview_screen.dart';
 import 'pending_upload_screen.dart';
 import 'transfer_queue_screen.dart';
 
@@ -1025,7 +1026,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           } else if (isDirectory) {
             ref.read(fileListProvider.notifier).navigateToFolder(file.name);
           } else {
-            _downloadFile(l10n, file);
+            _openFile(l10n, file);
           }
         },
       ),
@@ -1827,6 +1828,37 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           label: l10n.openFolder,
           onPressed: () => _openDownloadLocation(
             directory: file.isDirectory ? localPath : p.dirname(localPath),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openFile(AppLocalizations l10n, RemoteFile file) {
+    final kind = previewKindForFileName(file.name);
+    if (kind == null) {
+      _downloadFile(l10n, file);
+      return;
+    }
+    final server = ref.read(activeFilesServerProvider);
+    if (server == null) return;
+    final currentPath = ref.read(fileListProvider).currentPath;
+    final remoteName = currentPath.isEmpty
+        ? file.name
+        : '$currentPath/${file.name}';
+    final service = ref.read(downloadSourceServiceProvider)(server);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FilePreviewScreen(
+          file: file,
+          remoteName: remoteName,
+          kind: kind,
+          service: service,
+          onDownload: () => _downloadFile(
+            l10n,
+            file,
+            sourceServer: server,
+            sourceRemoteName: remoteName,
           ),
         ),
       ),

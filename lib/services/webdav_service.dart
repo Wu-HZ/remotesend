@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -535,6 +536,60 @@ class WebDavService {
       return WebDavResult.failure(_mapException(e));
     } catch (e) {
       return WebDavResult.failure(_mapException(e));
+    }
+  }
+
+  /// Fetch a small file for in-app preview, cancelling before unbounded data
+  /// is buffered when the server reports a larger body or sends too much.
+  /// [remoteName] is relative to the Files folder, including subdirectories.
+  Future<WebDavResult<Uint8List>> readFilePreview(
+    String remoteName, {
+    required int maxBytes,
+    CancelToken? cancelToken,
+  }) async {
+    if (maxBytes <= 0) throw ArgumentError.value(maxBytes, 'maxBytes');
+    if (_client == null) {
+      return const WebDavResult.failure(
+        WebDavConfigException(message: 'Client not initialized'),
+      );
+    }
+
+    final token = cancelToken ?? CancelToken();
+    var tooLarge = false;
+    try {
+      final bytes = await _client!
+          .read(
+            '$_filesFolder/$remoteName',
+            cancelToken: token,
+            onProgress: (received, total) {
+              if (received > maxBytes || total > maxBytes) {
+                tooLarge = true;
+                token.cancel('preview size limit');
+              }
+            },
+          )
+          .timeout(
+            const Duration(seconds: 45),
+            onTimeout: () {
+              token.cancel('preview timed out');
+              throw TimeoutException('Preview timed out');
+            },
+          );
+      if (tooLarge || bytes.length > maxBytes) {
+        return const WebDavResult.failure(WebDavPreviewTooLargeException());
+      }
+      return WebDavResult.success(
+        bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
+      );
+    } on TimeoutException catch (error) {
+      return WebDavResult.failure(
+        WebDavTimeoutException(message: error.toString(), originalError: error),
+      );
+    } catch (error) {
+      if (tooLarge) {
+        return const WebDavResult.failure(WebDavPreviewTooLargeException());
+      }
+      return WebDavResult.failure(_mapException(error));
     }
   }
 
@@ -1081,7 +1136,7 @@ class WebDavService {
       final files = await _client!.readDir(path);
       for (final f in files) {
         if (f.isDir ?? false) {
-          total += await _recursiveUsage(f.path ?? (path + f.name! + '/'));
+          total += await _recursiveUsage(f.path ?? '$path${f.name!}/');
         } else {
           total += f.size ?? 0;
         }

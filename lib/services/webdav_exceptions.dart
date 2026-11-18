@@ -23,7 +23,11 @@ class WebDavConnectionException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Cannot connect to server. Check your internet connection and server URL.');
+  }) : super(
+         userMessage:
+             userMessage ??
+             'Cannot connect to server. Check your internet connection and server URL.',
+       );
 }
 
 /// Authentication failed - wrong username/password.
@@ -32,7 +36,11 @@ class WebDavAuthException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Authentication failed. Check your username and password.');
+  }) : super(
+         userMessage:
+             userMessage ??
+             'Authentication failed. Check your username and password.',
+       );
 }
 
 /// Resource not found - file or folder doesn't exist.
@@ -50,7 +58,11 @@ class WebDavPermissionException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Permission denied. Check your access rights on the server.');
+  }) : super(
+         userMessage:
+             userMessage ??
+             'Permission denied. Check your access rights on the server.',
+       );
 }
 
 /// Server error - 5xx responses.
@@ -59,7 +71,9 @@ class WebDavServerException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Server error. Please try again later.');
+  }) : super(
+         userMessage: userMessage ?? 'Server error. Please try again later.',
+       );
 }
 
 /// Invalid URL or configuration.
@@ -68,7 +82,11 @@ class WebDavConfigException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Invalid server configuration. Check the server URL.');
+  }) : super(
+         userMessage:
+             userMessage ??
+             'Invalid server configuration. Check the server URL.',
+       );
 }
 
 /// Timeout during operation.
@@ -77,7 +95,11 @@ class WebDavTimeoutException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'Connection timed out. Server may be slow or unreachable.');
+  }) : super(
+         userMessage:
+             userMessage ??
+             'Connection timed out. Server may be slow or unreachable.',
+       );
 }
 
 /// Unknown/unexpected error.
@@ -86,7 +108,19 @@ class WebDavUnknownException extends WebDavException {
     required super.message,
     super.originalError,
     String? userMessage,
-  }) : super(userMessage: userMessage ?? 'An unexpected error occurred. Please try again.');
+  }) : super(
+         userMessage:
+             userMessage ?? 'An unexpected error occurred. Please try again.',
+       );
+}
+
+/// A file is too large for the bounded in-app preview.
+class WebDavPreviewTooLargeException extends WebDavException {
+  const WebDavPreviewTooLargeException()
+    : super(
+        message: 'File exceeds preview size limit',
+        userMessage: 'File exceeds preview size limit',
+      );
 }
 
 /// Result wrapper for WebDAV operations.
