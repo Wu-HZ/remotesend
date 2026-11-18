@@ -76,6 +76,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   String _fileSelectionKey(RemoteFile file) => _remotePathForFile(file);
 
+  String get _currentUploadBasePath {
+    final path = ref.read(fileListProvider).currentPath;
+    return path.isEmpty ? '/RemoteSend/Files' : '/RemoteSend/Files/$path';
+  }
+
   List<RemoteFile> _itemsForMove(RemoteFile file) {
     final files = ref.read(fileListProvider).files;
     if (_isFileSelected(file)) {
@@ -443,8 +448,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       icon: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (activeServer != null && activeServer!.emoji.isNotEmpty)
-            Text(activeServer!.emoji, style: const TextStyle(fontSize: 16))
+          if (activeServer != null && activeServer.emoji.isNotEmpty)
+            Text(activeServer.emoji, style: const TextStyle(fontSize: 16))
           else
             Icon(
               Icons.cloud,
@@ -1573,6 +1578,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _pasteClipboardFiles() async {
     final l10n = AppLocalizations.of(context)!;
+    final remoteBasePath = _currentUploadBasePath;
     try {
       final clipboard = SystemClipboard.instance;
       if (clipboard == null) throw UnsupportedError(l10n.clipboardUnavailable);
@@ -1621,7 +1627,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         return;
       }
 
-      await ref.read(uploadQueueProvider.notifier).addFiles(paths);
+      await ref
+          .read(uploadQueueProvider.notifier)
+          .addFiles(paths, remoteBasePath: remoteBasePath);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.addedFilesToQueue(paths.length))),
@@ -1654,6 +1662,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _pickAndUploadFiles() async {
     final l10n = AppLocalizations.of(context)!;
+    final remoteBasePath = _currentUploadBasePath;
     try {
       final result = await FilePicker.platform.pickFiles(allowMultiple: true);
       if (result == null || result.files.isEmpty) return;
@@ -1673,7 +1682,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
       // Add files to the upload queue
       final filePaths = files.map((f) => f.path!).toList();
-      await ref.read(uploadQueueProvider.notifier).addFiles(filePaths);
+      await ref
+          .read(uploadQueueProvider.notifier)
+          .addFiles(filePaths, remoteBasePath: remoteBasePath);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1697,6 +1708,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _pickAndUploadFolder() async {
     final l10n = AppLocalizations.of(context)!;
+    final remoteParentPath = _currentUploadBasePath;
     try {
       final folderPath = await FilePicker.platform.getDirectoryPath(
         dialogTitle: l10n.selectFolderToUpload,
@@ -1706,7 +1718,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       final folderName = p.basename(folderPath);
 
       // Add folder to the upload queue
-      await ref.read(uploadQueueProvider.notifier).addFolder(folderPath);
+      await ref
+          .read(uploadQueueProvider.notifier)
+          .addFolder(folderPath, remoteParentPath: remoteParentPath);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -113,13 +113,17 @@ class UploadQueueNotifier extends StateNotifier<UploadQueueState> {
     return newItems.map((item) => item.id).toList();
   }
 
-  /// Add a folder to the upload queue (flattens all files).
-  Future<void> addFolder(String localFolderPath) async {
+  /// Add a folder to the upload queue beneath [remoteParentPath] (defaults
+  /// to the Files root), preserving its name and nested directory structure.
+  Future<void> addFolder(
+    String localFolderPath, {
+    String remoteParentPath = '/RemoteSend/Files',
+  }) async {
     final folder = Directory(localFolderPath);
     if (!await folder.exists()) return;
 
     final folderName = p.basename(localFolderPath);
-    final remoteBasePath = '/RemoteSend/Files/$folderName';
+    final remoteBasePath = '$remoteParentPath/$folderName';
     final newItems = <UploadItem>[];
     int totalSize = state.totalBytes;
 
