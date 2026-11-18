@@ -331,6 +331,10 @@ void main() {
         find.ancestor(of: storage, matching: find.byType(AppBar)),
         findsOneWidget,
       );
+      expect(
+        find.ancestor(of: storage, matching: find.byType(FittedBox)),
+        findsNothing,
+      );
     },
   );
 
@@ -344,6 +348,8 @@ void main() {
     );
     final searchButton = find.byKey(const ValueKey('file-search-button'));
     final serverButton = find.byKey(const ValueKey('file-server-selector'));
+    final appBarRect = tester.getRect(find.byType(AppBar));
+    expect(tester.getCenter(searchButton).dx, closeTo(appBarRect.center.dx, 1));
     expect(
       tester.getRect(searchButton).right,
       lessThanOrEqualTo(tester.getRect(serverButton).left),

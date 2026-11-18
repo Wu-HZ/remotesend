@@ -41,6 +41,8 @@ class FileDepotScreen extends ConsumerStatefulWidget {
 }
 
 class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
+  static const _storageLeadingWidth = 144.0;
+
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final _searchFocusNode = FocusNode();
@@ -289,6 +291,15 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
         return Scaffold(
           appBar: AppBar(
+            automaticallyImplyLeading: false,
+            centerTitle: true,
+            leading: canOperate && !_isFileSearchOpen
+                ? _buildStorageUsage(l10n, activeServer)
+                : null,
+            leadingWidth: canOperate && !_isFileSearchOpen
+                ? _storageLeadingWidth
+                : 0,
+            titleSpacing: _isFileSearchOpen ? 0 : 16,
             backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
             surfaceTintColor: Colors.transparent,
             title: _isFileSearchOpen
@@ -335,53 +346,17 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                       ),
                     ),
                   )
-                : Row(
-                    children: [
-                      if (canOperate)
-                        Flexible(
-                          flex: 5,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: _buildStorageUsage(l10n, activeServer),
-                          ),
-                        ),
-                      const Spacer(),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(l10n.fileDepot),
-                          if (!fileListState.isAtRoot)
-                            Text(
-                              fileListState.currentPathDisplay,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          if (_selectedFileKeys.isNotEmpty)
-                            Text(
-                              l10n.selectedItems(_selectedFileKeys.length),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                            ),
-                        ],
-                      ),
-                      const Spacer(),
-                    ],
-                  ),
+                : _selectedFileKeys.isNotEmpty
+                ? Text(l10n.selectedItems(_selectedFileKeys.length))
+                : canOperate
+                ? IconButton(
+                    key: const ValueKey('file-search-button'),
+                    onPressed: _openFileSearch,
+                    icon: const Icon(Icons.search),
+                    tooltip: l10n.searchFiles,
+                  )
+                : null,
             actions: [
-              if (canOperate && !_isFileSearchOpen)
-                IconButton(
-                  key: const ValueKey('file-search-button'),
-                  onPressed: _openFileSearch,
-                  icon: const Icon(Icons.search),
-                  tooltip: l10n.searchFiles,
-                ),
               // Server selector
               if (servers.isNotEmpty)
                 _buildServerSelector(l10n, activeServer, servers),
