@@ -334,6 +334,75 @@ void main() {
     },
   );
 
+  testWidgets('file search expands to the server selector and filters files', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      size: const Size(412, 860),
+      platform: TargetPlatform.android,
+    );
+    final searchButton = find.byKey(const ValueKey('file-search-button'));
+    final serverButton = find.byKey(const ValueKey('file-server-selector'));
+    expect(
+      tester.getRect(searchButton).right,
+      lessThanOrEqualTo(tester.getRect(serverButton).left),
+    );
+
+    await tester.tap(searchButton);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('file-search-field'));
+    expect(field, findsOneWidget);
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+    final searchRect = tester.getRect(
+      find.byKey(const ValueKey('file-search-box')),
+    );
+    final serverRect = tester.getRect(serverButton);
+    expect(searchRect.left, lessThan(serverRect.left));
+    expect(searchRect.right, lessThanOrEqualTo(serverRect.left));
+    expect(serverRect.left - searchRect.right, lessThanOrEqualTo(24));
+
+    await tester.enterText(field, 'B.TXT');
+    await tester.pumpAndSettle();
+    expect(find.text('b.txt'), findsOneWidget);
+    expect(find.text('a.txt'), findsNothing);
+    expect(find.text('folder'), findsNothing);
+
+    await tester.enterText(field, 'no-such-file');
+    await tester.pumpAndSettle();
+    expect(find.text('没有找到匹配的文件'), findsOneWidget);
+
+    await tester.enterText(field, 'b');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(find.text('a.txt'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(field, findsNothing);
+    expect(searchButton, findsOneWidget);
+  });
+
+  testWidgets('Back closes file search before leaving the screen', (
+    tester,
+  ) async {
+    await show(tester);
+    await tester.tap(find.byKey(const ValueKey('file-search-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('file-search-field')),
+      'b',
+    );
+    await tester.pumpAndSettle();
+    await Navigator.of(tester.element(find.byType(FileDepotScreen))).maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byType(FileDepotScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('file-search-field')), findsNothing);
+    expect(find.byKey(const ValueKey('file-search-button')), findsOneWidget);
+    expect(find.text('a.txt'), findsOneWidget);
+  });
+
   testWidgets('an inactive file tab does not consume Back', (tester) async {
     await show(tester, isActive: false);
     await swipe(tester, 'a.txt', 110);

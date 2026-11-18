@@ -809,5 +809,9 @@
         "type": "String"
       }
     }
-  }
+  },
+  "searchFiles": "Search files",
+  "clearSearch": "Clear search",
+  "closeSearch": "Close search",
+  "noSearchResults": "No matching files found"
 }

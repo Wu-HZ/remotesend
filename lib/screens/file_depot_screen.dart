@@ -42,6 +42,9 @@ class FileDepotScreen extends ConsumerStatefulWidget {
 
 class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   final _scrollController = ScrollController();
+  final _searchController = TextEditingController();
+  final _searchFocusNode = FocusNode();
+  bool _isFileSearchOpen = false;
   final Set<String> _selectedFileKeys = <String>{};
   String? _lastSelectedFileKey;
   bool _fabVisible = true;
@@ -80,6 +83,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   void dispose() {
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -126,7 +131,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   }
 
   void _selectFileRange(RemoteFile file) {
-    final files = ref.read(fileListProvider).files;
+    final files = _filterFiles(ref.read(fileListProvider).files);
     final key = _fileSelectionKey(file);
     final target = files.indexWhere((item) => _fileSelectionKey(item) == key);
     if (target < 0) return;
@@ -149,6 +154,29 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       _lastSelectedFileKey = key;
     });
   }
+
+  List<RemoteFile> _filterFiles(Iterable<RemoteFile> files) {
+    final query = _searchController.text.trim().toLowerCase();
+    if (query.isEmpty) return files.toList();
+    return files
+        .where((file) => file.name.toLowerCase().contains(query))
+        .toList();
+  }
+
+  void _openFileSearch() {
+    setState(() => _isFileSearchOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _isFileSearchOpen) _searchFocusNode.requestFocus();
+    });
+  }
+
+  void _closeFileSearch() {
+    _searchFocusNode.unfocus();
+    _searchController.clear();
+    if (_isFileSearchOpen) setState(() => _isFileSearchOpen = false);
+  }
+
+  void _onFileSearchChanged(String _) => setState(() {});
 
   void _clearFileSelection() {
     if (_selectedFileKeys.isEmpty) return;
@@ -263,44 +291,97 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           appBar: AppBar(
             backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
             surfaceTintColor: Colors.transparent,
-            title: Row(
-              children: [
-                if (canOperate)
-                  Flexible(
-                    flex: 5,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: _buildStorageUsage(l10n, activeServer),
+            title: _isFileSearchOpen
+                ? SizedBox(
+                    key: const ValueKey('file-search-box'),
+                    width: double.infinity,
+                    child: TextField(
+                      key: const ValueKey('file-search-field'),
+                      controller: _searchController,
+                      focusNode: _searchFocusNode,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: _onFileSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: l10n.searchFiles,
+                        prefixIcon: const Icon(Icons.search),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 40,
+                        ),
+                        suffixIcon: IconButton(
+                          tooltip: _searchController.text.isEmpty
+                              ? l10n.closeSearch
+                              : l10n.clearSearch,
+                          icon: Icon(
+                            _searchController.text.isEmpty
+                                ? Icons.close
+                                : Icons.clear,
+                          ),
+                          onPressed: () {
+                            if (_searchController.text.isEmpty) {
+                              _closeFileSearch();
+                            } else {
+                              _searchController.clear();
+                              _onFileSearchChanged('');
+                              _searchFocusNode.requestFocus();
+                            }
+                          },
+                        ),
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 40,
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                      ),
                     ),
+                  )
+                : Row(
+                    children: [
+                      if (canOperate)
+                        Flexible(
+                          flex: 5,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: _buildStorageUsage(l10n, activeServer),
+                          ),
+                        ),
+                      const Spacer(),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(l10n.fileDepot),
+                          if (!fileListState.isAtRoot)
+                            Text(
+                              fileListState.currentPathDisplay,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          if (_selectedFileKeys.isNotEmpty)
+                            Text(
+                              l10n.selectedItems(_selectedFileKeys.length),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const Spacer(),
+                    ],
                   ),
-                const Spacer(),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(l10n.fileDepot),
-                    if (!fileListState.isAtRoot)
-                      Text(
-                        fileListState.currentPathDisplay,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    if (_selectedFileKeys.isNotEmpty)
-                      Text(
-                        l10n.selectedItems(_selectedFileKeys.length),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                  ],
-                ),
-                const Spacer(),
-              ],
-            ),
             actions: [
+              if (canOperate && !_isFileSearchOpen)
+                IconButton(
+                  key: const ValueKey('file-search-button'),
+                  onPressed: _openFileSearch,
+                  icon: const Icon(Icons.search),
+                  tooltip: l10n.searchFiles,
+                ),
               // Server selector
               if (servers.isNotEmpty)
                 _buildServerSelector(l10n, activeServer, servers),
@@ -350,11 +431,18 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                     child: Column(
                       children: [
                         // A selected file tab consumes Back without shifting rows.
-                        if (widget.isActive && _selectedFileKeys.isNotEmpty)
+                        if (widget.isActive &&
+                            (_selectedFileKeys.isNotEmpty || _isFileSearchOpen))
                           PopScope<void>(
                             canPop: false,
                             onPopInvokedWithResult: (didPop, _) {
-                              if (!didPop) _clearFileSelection();
+                              if (!didPop) {
+                                if (_isFileSearchOpen) {
+                                  _closeFileSearch();
+                                } else {
+                                  _clearFileSelection();
+                                }
+                              }
                             },
                             child: const SizedBox.shrink(),
                           ),
@@ -504,6 +592,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _switchFilesServer(ServerConfig server) async {
     if (server.id == ref.read(activeFilesServerProvider)?.id) return;
+    _closeFileSearch();
     _clearFileSelection();
 
     await ref.read(configProvider.notifier).switchFilesServer(server.id);
@@ -517,6 +606,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     List<ServerConfig> servers,
   ) {
     return PopupMenuButton<String>(
+      key: const ValueKey('file-server-selector'),
       tooltip: l10n.switchServer,
       icon: Row(
         mainAxisSize: MainAxisSize.min,
@@ -820,7 +910,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (fileListState.files.isEmpty && fileListState.isAtRoot) {
+    if (fileListState.files.isEmpty &&
+        fileListState.isAtRoot &&
+        _searchController.text.trim().isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -851,10 +943,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     }
 
     final downloadCache = ref.watch(downloadCacheProvider);
+    final visibleFiles = _filterFiles(fileListState.files);
     final parentRowCount = fileListState.isAtRoot ? 0 : 1;
-    final contentRowCount = fileListState.files.isEmpty
-        ? 1
-        : fileListState.files.length;
+    final contentRowCount = visibleFiles.isEmpty ? 1 : visibleFiles.length;
 
     return RefreshIndicator(
       onRefresh: () => ref.read(fileListProvider.notifier).refresh(),
@@ -866,12 +957,14 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           if (!fileListState.isAtRoot && index == 0) {
             return _buildParentDirectoryItem(l10n, fileListState);
           }
-          if (fileListState.files.isEmpty) {
+          if (visibleFiles.isEmpty) {
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Center(
                 child: Text(
-                  l10n.thisFolderIsEmpty,
+                  _searchController.text.trim().isEmpty
+                      ? l10n.thisFolderIsEmpty
+                      : l10n.noSearchResults,
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.outline,
                   ),
@@ -881,7 +974,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           }
 
           final fileIndex = fileListState.isAtRoot ? index : index - 1;
-          final file = fileListState.files[fileIndex];
+          final file = visibleFiles[fileIndex];
           return _buildFileItem(l10n, file, downloadCache);
         },
       ),
@@ -899,6 +992,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       leading: const Icon(Icons.subdirectory_arrow_left),
       title: const Text('..', style: TextStyle(fontWeight: FontWeight.bold)),
       onTap: () {
+        _searchController.clear();
         _clearFileSelection();
         ref.read(fileListProvider.notifier).navigateUp();
       },
@@ -984,6 +1078,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
               keyboard.isMetaPressed) {
             _toggleFileSelection(file, !_isFileSelected(file));
           } else if (isDirectory) {
+            _searchController.clear();
             ref.read(fileListProvider.notifier).navigateToFolder(file.name);
           } else {
             _openFile(l10n, file);

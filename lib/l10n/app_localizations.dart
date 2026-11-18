@@ -2861,6 +2861,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Bridge error ({code}). Check root authorization and system compatibility. You can retry after a timeout.'**
   String rootClipboardError(String code);
+
+  /// No description provided for @searchFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Search files'**
+  String get searchFiles;
+
+  /// No description provided for @clearSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear search'**
+  String get clearSearch;
+
+  /// No description provided for @closeSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Close search'**
+  String get closeSearch;
+
+  /// No description provided for @noSearchResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching files found'**
+  String get noSearchResults;
 }
 
 class _AppLocalizationsDelegate

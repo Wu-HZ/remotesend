@@ -1525,4 +1525,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String rootClipboardError(String code) {
     return '桥接失败（$code）。请检查 Root 授权与系统兼容性；启动超时可重试。';
   }
+
+  @override
+  String get searchFiles => '搜索文件';
+
+  @override
+  String get clearSearch => '清空搜索';
+
+  @override
+  String get closeSearch => '关闭搜索';
+
+  @override
+  String get noSearchResults => '没有找到匹配的文件';
 }

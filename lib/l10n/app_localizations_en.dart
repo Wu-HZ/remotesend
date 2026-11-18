@@ -1598,4 +1598,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String rootClipboardError(String code) {
     return 'Bridge error ($code). Check root authorization and system compatibility. You can retry after a timeout.';
   }
+
+  @override
+  String get searchFiles => 'Search files';
+
+  @override
+  String get clearSearch => 'Clear search';
+
+  @override
+  String get closeSearch => 'Close search';
+
+  @override
+  String get noSearchResults => 'No matching files found';
 }

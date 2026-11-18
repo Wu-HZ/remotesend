@@ -467,5 +467,9 @@
   "rootClipboardOriginOther": "其他来源",
   "rootClipboardProbePassed": "测试写入与读回完全一致，空格和换行均已保留。",
   "rootClipboardProbeFailed": "测试内容不一致，或校验前剪贴板已被更改。",
-  "rootClipboardError": "桥接失败（{code}）。请检查 Root 授权与系统兼容性；启动超时可重试。"
+  "rootClipboardError": "桥接失败（{code}）。请检查 Root 授权与系统兼容性；启动超时可重试。",
+  "searchFiles": "搜索文件",
+  "clearSearch": "清空搜索",
+  "closeSearch": "关闭搜索",
+  "noSearchResults": "没有找到匹配的文件"
 }
