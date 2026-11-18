@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,6 +38,7 @@ class FileDepotScreen extends ConsumerStatefulWidget {
 class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   final _scrollController = ScrollController();
   final Set<String> _selectedFileKeys = <String>{};
+  String? _lastSelectedFileKey;
   bool _fabVisible = true;
 
   @override
@@ -99,20 +101,68 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     setState(() {
       if (selected) {
         _selectedFileKeys.add(key);
+        _lastSelectedFileKey = key;
       } else {
         _selectedFileKeys.remove(key);
+        if (_lastSelectedFileKey == key) {
+          _lastSelectedFileKey = _selectedFileKeys.isEmpty
+              ? null
+              : _selectedFileKeys.last;
+        }
       }
+    });
+  }
+
+  void _selectFileRange(RemoteFile file) {
+    final files = ref.read(fileListProvider).files;
+    final key = _fileSelectionKey(file);
+    final target = files.indexWhere((item) => _fileSelectionKey(item) == key);
+    if (target < 0) return;
+    final anchorKey = _selectedFileKeys.contains(_lastSelectedFileKey)
+        ? _lastSelectedFileKey
+        : (_selectedFileKeys.isEmpty ? null : _selectedFileKeys.last);
+    final anchor = anchorKey == null
+        ? -1
+        : files.indexWhere((item) => _fileSelectionKey(item) == anchorKey);
+    setState(() {
+      if (anchor < 0) {
+        _selectedFileKeys.add(key);
+      } else {
+        final first = anchor < target ? anchor : target;
+        final last = anchor > target ? anchor : target;
+        for (var index = first; index <= last; index++) {
+          _selectedFileKeys.add(_fileSelectionKey(files[index]));
+        }
+      }
+      _lastSelectedFileKey = key;
     });
   }
 
   void _clearFileSelection() {
     if (_selectedFileKeys.isEmpty) return;
-    setState(() => _selectedFileKeys.clear());
+    setState(() {
+      _selectedFileKeys.clear();
+      _lastSelectedFileKey = null;
+    });
+  }
+
+  void _removeSelectedKeys(Iterable<String> keys) {
+    setState(() {
+      _selectedFileKeys.removeAll(keys);
+      if (!_selectedFileKeys.contains(_lastSelectedFileKey)) {
+        _lastSelectedFileKey = _selectedFileKeys.isEmpty
+            ? null
+            : _selectedFileKeys.last;
+      }
+    });
   }
 
   void _selectAllFiles(List<RemoteFile> files) {
-    final keys = files.map(_fileSelectionKey).toSet();
-    setState(() => _selectedFileKeys.addAll(keys));
+    if (files.isEmpty) return;
+    setState(() {
+      _selectedFileKeys.addAll(files.map(_fileSelectionKey));
+      _lastSelectedFileKey = _fileSelectionKey(files.last);
+    });
   }
 
   Future<void> _openDownloadLocation({String? directory}) async {
@@ -432,6 +482,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _switchFilesServer(ServerConfig server) async {
     if (server.id == ref.read(activeFilesServerProvider)?.id) return;
+    _clearFileSelection();
 
     await ref.read(configProvider.notifier).switchFilesServer(server.id);
     if (!mounted) return;
@@ -898,6 +949,23 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     );
   }
 
+  Widget _swipeSelectable(RemoteFile file, Widget child) {
+    var swipeDistance = 0.0;
+    return GestureDetector(
+      // Touch swipes select; desktop mouse drags still move files/folders.
+      supportedDevices: const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.stylus,
+      },
+      onHorizontalDragStart: (_) => swipeDistance = 0,
+      onHorizontalDragUpdate: (details) => swipeDistance += details.delta.dx,
+      onHorizontalDragEnd: (_) {
+        if (swipeDistance.abs() >= 40) _selectFileRange(file);
+      },
+      child: child,
+    );
+  }
+
   Widget _buildFileItem(
     AppLocalizations l10n,
     RemoteFile file,
@@ -962,26 +1030,31 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           onSelected: (value) => _handleFileAction(l10n, value, file),
           itemBuilder: (context) => _buildFileMenuItems(l10n, file),
         ),
-        onTap: isDirectory
-            ? () {
-                _clearFileSelection();
-                ref.read(fileListProvider.notifier).navigateToFolder(file.name);
-              }
-            : () => _downloadFile(l10n, file),
+        onTap: () {
+          if (_selectedFileKeys.isNotEmpty) {
+            _toggleFileSelection(file, !_isFileSelected(file));
+          } else if (isDirectory) {
+            _clearFileSelection();
+            ref.read(fileListProvider.notifier).navigateToFolder(file.name);
+          } else {
+            _downloadFile(l10n, file);
+          }
+        },
       ),
     );
+    final swipeableItem = _swipeSelectable(file, item);
 
     // Internal drag-and-drop is intended for desktop; mobile keeps the menu
     // actions to avoid conflicting with scrolling gestures.
     if (!Platform.isWindows && !Platform.isLinux && !Platform.isMacOS) {
-      return item;
+      return swipeableItem;
     }
 
     final draggable = Draggable<RemoteFile>(
       data: file,
       feedback: _buildDragFeedback(l10n, file),
-      childWhenDragging: Opacity(opacity: 0.35, child: item),
-      child: item,
+      childWhenDragging: Opacity(opacity: 0.35, child: swipeableItem),
+      child: swipeableItem,
     );
 
     if (!isDirectory) return draggable;
@@ -1120,7 +1193,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         );
     if (mounted) {
       if (success) {
-        setState(() => _selectedFileKeys.removeAll(sourcePaths));
+        _removeSelectedKeys(sourcePaths);
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2064,7 +2137,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
       if (mounted) {
         if (success) {
-          setState(() => _selectedFileKeys.remove(remotePath));
+          _removeSelectedKeys([remotePath]);
         }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -2112,7 +2185,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
       if (mounted) {
         if (success) {
-          setState(() => _selectedFileKeys.remove(remotePath));
+          _removeSelectedKeys([remotePath]);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(l10n.deleted(file.name)),
