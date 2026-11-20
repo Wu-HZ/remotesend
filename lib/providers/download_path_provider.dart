@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/server_config.dart';
 import '../providers/config_provider.dart';
+import '../services/android_apk_installer_service.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/webdav_service.dart';
 import '../services/download_path_service.dart';
@@ -20,6 +21,14 @@ final downloadPathServiceProvider = Provider<DownloadPathService>((ref) {
 
 final androidFolderOpenerSupportedProvider = Provider<bool>(
   (ref) => Platform.isAndroid,
+);
+
+final androidApkInstallerSupportedProvider = Provider<bool>(
+  (ref) => Platform.isAndroid,
+);
+
+final androidApkInstallerServiceProvider = Provider<AndroidApkInstallerService>(
+  (ref) => const AndroidApkInstallerService(),
 );
 
 final androidFolderOpenerServiceProvider = Provider<AndroidFolderOpenerService>(

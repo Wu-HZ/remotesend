@@ -527,6 +527,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get downloadFailed => 'Download failed';
 
   @override
+  String get apkInstallPermissionDenied =>
+      'Install permission is off. Allow RemoteSend to install unknown apps, then tap the APK again.';
+
+  @override
+  String get apkInstallerUnavailable => 'Could not open the system installer.';
+
+  @override
+  String get apkInstallFailed => 'Could not open this APK for installation.';
+
+  @override
   String get filePreviewFailed =>
       'Could not preview this file. Check the connection or download it.';
 

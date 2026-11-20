@@ -272,6 +272,9 @@
   },
   "openFolder": "Open folder",
   "downloadFailed": "Download failed",
+  "apkInstallPermissionDenied": "Install permission is off. Allow RemoteSend to install unknown apps, then tap the APK again.",
+  "apkInstallerUnavailable": "Could not open the system installer.",
+  "apkInstallFailed": "Could not open this APK for installation.",
   "filePreviewFailed": "Could not preview this file. Check the connection or download it.",
   "filePreviewTooLarge": "This file exceeds the {limit} preview limit. Download it instead.",
   "@filePreviewTooLarge": {

@@ -23,6 +23,7 @@ import 'package:remote_send/providers/gotify_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
 import 'package:remote_send/screens/settings_screen.dart';
+import 'package:remote_send/services/android_apk_installer_service.dart';
 import 'package:remote_send/services/config_service.dart';
 import 'package:remote_send/services/download_path_service.dart';
 import 'package:remote_send/services/webdav_exceptions.dart';
@@ -136,6 +137,16 @@ class _Paths extends DownloadPathService {
   }
 }
 
+class _ApkInstaller extends AndroidApkInstallerService {
+  final installedPaths = <String>[];
+
+  @override
+  Future<AndroidApkInstallResult> install(String path) async {
+    installedPaths.add(path);
+    return AndroidApkInstallResult.started;
+  }
+}
+
 class _Gotify extends Fake implements GotifyNotifier {
   final controller = StreamController<RemoteSendEvent>.broadcast();
   @override
@@ -154,6 +165,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late _Paths paths;
+  late _ApkInstaller apkInstaller;
   late ProviderContainer container;
   late _Config config;
   late bool useETags;
@@ -181,6 +193,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     root = await Directory.systemTemp.createTemp('download_workflow_');
     paths = _Paths(root);
+    apkInstaller = _ApkInstaller();
     opened.clear();
     sources.clear();
     useETags = true;
@@ -197,6 +210,8 @@ void main() {
         configProvider.overrideWith((ref) => config),
         cameraSupportedProvider.overrideWithValue(false),
         downloadPathServiceProvider.overrideWithValue(paths),
+        androidApkInstallerSupportedProvider.overrideWithValue(true),
+        androidApkInstallerServiceProvider.overrideWithValue(apkInstaller),
         downloadSourceServiceProvider.overrideWithValue((server) {
           sources.add(server.id);
           return _Source(server.id, includeETag: useETags);
@@ -253,6 +268,70 @@ void main() {
     await tester.tap(find.text('下载').last);
     await tester.pump();
   }
+
+  testWidgets('点按 APK 会下载并直接进入系统安装器', (tester) async {
+    final apk = RemoteFile(
+      name: 'app.apk',
+      path: '/RemoteSend/Files/app.apk',
+      size: 3,
+      isDirectory: false,
+    );
+    (container.read(fileListProvider.notifier) as _Files).showFile(apk);
+    await show(tester, const FileDepotScreen());
+
+    await tester.tap(find.text('app.apk'));
+    await waitFor(tester, () => apkInstaller.installedPaths.isNotEmpty);
+
+    final localPath = container
+        .read(downloadCacheProvider)
+        .localPathFor(serverId: 'a', file: apk)!;
+    expect(apkInstaller.installedPaths, [localPath]);
+    expect(await tester.runAsync(() => File(localPath).readAsString()), 'aaa');
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('三点菜单下载 APK 不自动安装，之后点按才安装', (tester) async {
+    final apk = RemoteFile(
+      name: 'app.apk',
+      path: '/RemoteSend/Files/app.apk',
+      size: 3,
+      isDirectory: false,
+    );
+    (container.read(fileListProvider.notifier) as _Files).showFile(apk);
+    await show(tester, const FileDepotScreen());
+    final row = find.ancestor(
+      of: find.text('app.apk'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(
+      find.descendant(of: row, matching: find.byType(PopupMenuButton<String>)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载').last);
+    await tester.pump();
+
+    await waitFor(
+      tester,
+      () =>
+          container
+              .read(downloadCacheProvider)
+              .localPathFor(serverId: 'a', file: apk) !=
+          null,
+    );
+    expect(apkInstaller.installedPaths, isEmpty);
+
+    await tester.tap(find.text('app.apk'));
+    await waitFor(tester, () => apkInstaller.installedPaths.isNotEmpty);
+    expect(
+      apkInstaller.installedPaths.single,
+      container
+          .read(downloadCacheProvider)
+          .localPathFor(serverId: 'a', file: apk),
+    );
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('顶部打开当前服务器子目录', (tester) async {
     await show(tester, const FileDepotScreen());

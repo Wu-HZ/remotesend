@@ -501,6 +501,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get downloadFailed => '下载失败';
 
   @override
+  String get apkInstallPermissionDenied =>
+      '安装权限未开启。请允许 RemoteSend 安装未知应用后，再点按 APK。';
+
+  @override
+  String get apkInstallerUnavailable => '无法启动系统安装器。';
+
+  @override
+  String get apkInstallFailed => '无法打开此 APK 安装。';
+
+  @override
   String get filePreviewFailed => '无法预览此文件，请检查连接或下载后查看。';
 
   @override

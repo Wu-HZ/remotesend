@@ -972,6 +972,24 @@ abstract class AppLocalizations {
   /// **'Download failed'**
   String get downloadFailed;
 
+  /// No description provided for @apkInstallPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Install permission is off. Allow RemoteSend to install unknown apps, then tap the APK again.'**
+  String get apkInstallPermissionDenied;
+
+  /// No description provided for @apkInstallerUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the system installer.'**
+  String get apkInstallerUnavailable;
+
+  /// No description provided for @apkInstallFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open this APK for installation.'**
+  String get apkInstallFailed;
+
   /// No description provided for @filePreviewFailed.
   ///
   /// In en, this message translates to:

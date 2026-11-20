@@ -19,6 +19,7 @@ import '../providers/download_state_provider.dart';
 import '../providers/pending_upload_provider.dart';
 import '../providers/camera_capture_provider.dart';
 import '../providers/download_path_provider.dart';
+import '../services/android_apk_installer_service.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
@@ -1868,10 +1869,35 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     );
   }
 
+  Future<void> _installDownloadedApk(
+    AppLocalizations l10n,
+    String localPath,
+  ) async {
+    final result = await ref
+        .read(androidApkInstallerServiceProvider)
+        .install(localPath);
+    if (!mounted || result == AndroidApkInstallResult.started) return;
+    final message = switch (result) {
+      AndroidApkInstallResult.permissionDenied =>
+        l10n.apkInstallPermissionDenied,
+      AndroidApkInstallResult.unavailable => l10n.apkInstallerUnavailable,
+      AndroidApkInstallResult.failed => l10n.apkInstallFailed,
+      AndroidApkInstallResult.started => null,
+    };
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
+      );
+    }
+  }
+
   void _openFile(AppLocalizations l10n, RemoteFile file) {
     final kind = previewKindForFileName(file.name);
     if (kind == null) {
-      _downloadFile(l10n, file);
+      _downloadFile(l10n, file, installApkAfterDownload: true);
       return;
     }
     final server = ref.read(activeFilesServerProvider);
@@ -1905,8 +1931,14 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     ServerConfig? sourceServer,
     String? configuredDirectory,
     String? sourceRemoteName,
+    bool installApkAfterDownload = false,
   }) async {
     try {
+      final shouldInstallApk =
+          installApkAfterDownload &&
+          !file.isDirectory &&
+          p.extension(file.name).toLowerCase() == '.apk' &&
+          ref.read(androidApkInstallerSupportedProvider);
       final fileListState = ref.read(fileListProvider);
       final remoteName =
           sourceRemoteName ??
@@ -1928,7 +1960,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           .read(downloadCacheProvider)
           .localPathFor(serverId: server.id, file: file);
       if (cachedPath != null) {
-        _showAlreadyDownloaded(l10n, file, cachedPath);
+        if (shouldInstallApk) {
+          await _installDownloadedApk(l10n, cachedPath);
+        } else {
+          _showAlreadyDownloaded(l10n, file, cachedPath);
+        }
         return;
       }
       final downloadPath = await paths.downloadPath(
@@ -1963,6 +1999,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         // Skip if state was cleared by user during download
         final dlState = ref.read(downloadStateProvider);
         if (dlState.items.isEmpty && !dlState.isDownloading) return;
+
+        if (success && shouldInstallApk) {
+          await _installDownloadedApk(l10n, downloadPath);
+          return;
+        }
 
         if (success) {
           ScaffoldMessenger.of(context).showSnackBar(
