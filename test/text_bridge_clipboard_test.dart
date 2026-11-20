@@ -214,6 +214,59 @@ void main() {
     },
   );
 
+  testWidgets('expanded text editor fills the window and preserves the draft', (
+    tester,
+  ) async {
+    final clipboard = _Clipboard();
+    await _mount(tester, clipboard);
+    final normalField = find.byKey(const ValueKey('webdav-text-input'));
+    await tester.enterText(normalField, 'first draft');
+    await tester.tap(find.byKey(const ValueKey('text-editor-expand')));
+    await tester.pumpAndSettle();
+
+    expect(normalField, findsNothing);
+    expect(find.byType(Dialog), findsOneWidget);
+    final expandedField = find.byKey(
+      const ValueKey('expanded-webdav-text-editor'),
+    );
+    expect(expandedField, findsOneWidget);
+    final editor = tester.widget<TextField>(expandedField);
+    expect(editor.expands, isTrue);
+    expect(editor.maxLines, isNull);
+    expect(editor.focusNode!.hasFocus, isTrue);
+    expect(tester.getSize(expandedField).height, greaterThan(400));
+
+    const editedText = 'A longer draft with multiple lines\nand edits';
+    await tester.enterText(expandedField, editedText);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('text-editor-restore')));
+    await tester.pumpAndSettle();
+
+    expect(normalField, findsOneWidget);
+    expect(tester.widget<TextField>(normalField).controller!.text, editedText);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('expanded editor can send the edited text', (tester) async {
+    final container = await _mount(tester, _Clipboard());
+    final history = container.read(messageHistoryProvider.notifier) as _History;
+    await tester.tap(find.byKey(const ValueKey('text-editor-expand')));
+    await tester.pumpAndSettle();
+    final expandedField = find.byKey(
+      const ValueKey('expanded-webdav-text-editor'),
+    );
+    await tester.enterText(expandedField, 'long message from full editor');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('expanded-text-send')));
+    await tester.pumpAndSettle();
+
+    expect(history.sent, ['long message from full editor']);
+    expect(tester.widget<TextField>(expandedField).controller!.text, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('text-editor-restore')));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('the additional control fits a narrow phone screen', (
     tester,
   ) async {

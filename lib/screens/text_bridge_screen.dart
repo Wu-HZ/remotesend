@@ -66,8 +66,10 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
   final _textController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
+  final _expandedFocusNode = FocusNode();
   late final ClipboardAutoSendSession _clipboardAutoSend;
   bool _initialized = false;
+  bool _isExpandedEditorOpen = false;
   final Set<String> _expandedMessages = {};
   final Set<String> _deletingMessages = {};
 
@@ -145,6 +147,7 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
     _textController.dispose();
     _scrollController.dispose();
     _focusNode.dispose();
+    _expandedFocusNode.dispose();
     super.dispose();
   }
 
@@ -1162,12 +1165,44 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
     }
   }
 
+  Future<void> _openExpandedTextEditor(bool canSync) async {
+    if (_isExpandedEditorOpen) return;
+    setState(() => _isExpandedEditorOpen = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    _focusNode.unfocus();
+
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => _ExpandedTextEditor(
+          controller: _textController,
+          focusNode: _expandedFocusNode,
+          isRealtime: widget.realtime,
+          canSend: canSync,
+          onSend: _sendMessage,
+          onClose: () => Navigator.of(dialogContext).pop(),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExpandedEditorOpen = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusNode.requestFocus();
+        });
+      }
+    }
+  }
+
   Widget _buildInputArea(
     bool canSync,
     bool isSending,
     AppLocalizations l10n,
     bool globalSync,
   ) {
+    if (_isExpandedEditorOpen) return const SizedBox.shrink();
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -1226,6 +1261,12 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
                       ? (_) => _sendMessage()
                       : null,
                 ),
+              ),
+              IconButton(
+                key: const ValueKey('text-editor-expand'),
+                onPressed: () => _openExpandedTextEditor(canSync),
+                icon: const Icon(Icons.open_in_full),
+                tooltip: l10n.expandTextEditor,
               ),
               const SizedBox(width: 8),
               IconButton(
@@ -1304,7 +1345,11 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
     if (widget.realtime && sent && _textController.text == text) {
       _textController.clear();
     }
-    _focusNode.requestFocus();
+    if (_isExpandedEditorOpen) {
+      _expandedFocusNode.requestFocus();
+    } else {
+      _focusNode.requestFocus();
+    }
   }
 
   Future<void> _sendClipboard() async {
@@ -1317,5 +1362,91 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
     }
 
     await ref.read(textSendControllerProvider).send(text);
+  }
+}
+
+class _ExpandedTextEditor extends ConsumerWidget {
+  const _ExpandedTextEditor({
+    required this.controller,
+    required this.focusNode,
+    required this.isRealtime,
+    required this.canSend,
+    required this.onSend,
+    required this.onClose,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool isRealtime;
+  final bool canSend;
+  final VoidCallback onSend;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = AppLocalizations.of(context)!;
+    final isSending = ref.watch(textSendingProvider);
+
+    return Dialog.fullscreen(
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            key: const ValueKey('text-editor-restore'),
+            onPressed: onClose,
+            icon: const Icon(Icons.close_fullscreen),
+            tooltip: l10n.restoreTextEditor,
+          ),
+          title: Text(l10n.editText),
+          actions: [
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => IconButton(
+                key: const ValueKey('expanded-text-send'),
+                onPressed: canSend && !isSending && value.text.trim().isNotEmpty
+                    ? onSend
+                    : null,
+                icon: isSending
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send),
+                tooltip: l10n.sendText,
+              ),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            child: TextField(
+              key: ValueKey(
+                isRealtime
+                    ? 'expanded-gotify-text-editor'
+                    : 'expanded-webdav-text-editor',
+              ),
+              controller: controller,
+              focusNode: focusNode,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              minLines: null,
+              maxLines: null,
+              expands: true,
+              textAlignVertical: TextAlignVertical.top,
+              decoration: InputDecoration(
+                hintText: l10n.typeAMessage,
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                contentPadding: const EdgeInsets.all(16),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

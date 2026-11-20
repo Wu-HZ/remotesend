@@ -307,6 +307,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get typeAMessage => 'Type a message...';
 
   @override
+  String get expandTextEditor => 'Expand text editor';
+
+  @override
+  String get restoreTextEditor => 'Return to text editor';
+
+  @override
+  String get editText => 'Edit text';
+
+  @override
+  String get sendText => 'Send';
+
+  @override
   String get fileDepot => 'File';
 
   @override

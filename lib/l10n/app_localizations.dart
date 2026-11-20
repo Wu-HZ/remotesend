@@ -620,6 +620,30 @@ abstract class AppLocalizations {
   /// **'Type a message...'**
   String get typeAMessage;
 
+  /// No description provided for @expandTextEditor.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand text editor'**
+  String get expandTextEditor;
+
+  /// No description provided for @restoreTextEditor.
+  ///
+  /// In en, this message translates to:
+  /// **'Return to text editor'**
+  String get restoreTextEditor;
+
+  /// No description provided for @editText.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit text'**
+  String get editText;
+
+  /// No description provided for @sendText.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get sendText;
+
   /// No description provided for @fileDepot.
   ///
   /// In en, this message translates to:

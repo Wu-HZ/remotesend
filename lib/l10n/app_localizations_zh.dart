@@ -283,6 +283,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get typeAMessage => '输入消息...';
 
   @override
+  String get expandTextEditor => '全屏编辑文本';
+
+  @override
+  String get restoreTextEditor => '返回文本编辑';
+
+  @override
+  String get editText => '编辑文本';
+
+  @override
+  String get sendText => '发送';
+
+  @override
   String get fileDepot => '文件';
 
   @override

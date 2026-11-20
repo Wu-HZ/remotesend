@@ -105,6 +105,10 @@
     }
   },
   "typeAMessage": "Type a message...",
+  "expandTextEditor": "Expand text editor",
+  "restoreTextEditor": "Return to text editor",
+  "editText": "Edit text",
+  "sendText": "Send",
   "fileDepot": "File",
   "goBack": "Go back",
   "openDownloadFolder": "Open download folder",
