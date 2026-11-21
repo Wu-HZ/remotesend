@@ -2,16 +2,9 @@ import '../services/webdav_service.dart';
 
 const _remoteFileDragPayloadType = 'com.remotesend.remote-files.v1';
 
-Map<String, Object?> createRemoteFileDragPayload(
-  List<RemoteFile> files,
-  List<String> localPaths,
-) {
-  if (files.length != localPaths.length) {
-    throw ArgumentError('Each dragged file must have a local path.');
-  }
+Map<String, Object?> createRemoteFileDragPayload(List<RemoteFile> files) {
   return {
     'type': _remoteFileDragPayloadType,
-    'localPaths': localPaths,
     'files': [
       for (final file in files)
         {
@@ -64,15 +57,4 @@ List<RemoteFile>? remoteFilesFromDragPayload(Object? payload) {
     );
   }
   return files;
-}
-
-List<String>? localPathsFromDragPayload(Object? payload) {
-  if (payload is! Map || payload['type'] != _remoteFileDragPayloadType) {
-    return null;
-  }
-  final paths = payload['localPaths'];
-  if (paths is! List || paths.isEmpty || paths.any((path) => path is! String)) {
-    return null;
-  }
-  return paths.cast<String>();
 }

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:mime/mime.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import '../l10n/app_localizations.dart';
@@ -1199,29 +1200,100 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final server = ref.read(activeFilesServerProvider);
     if (server == null) return null;
     final items = _itemsForMove(file);
-    final root = ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
-    final currentPath = ref.read(fileListProvider).currentPath;
-    final localPaths = <String>[];
-    for (final item in items) {
-      final localPath = await _ensureLocalCopy(
-        l10n,
-        item,
-        server: server,
-        configuredDirectory: root,
-        currentPath: currentPath,
-      );
-      if (!mounted || localPath == null) return null;
-      localPaths.add(localPath);
-    }
     if (items.isEmpty) return null;
 
-    final payload = createRemoteFileDragPayload(items, localPaths);
-    final dragItem = DragItem(
-      suggestedName: items.first.name,
-      localData: payload,
+    final payload = createRemoteFileDragPayload(items);
+    return _createWindowsRemoteDragItem(
+      l10n: l10n,
+      file: items.first,
+      payload: payload,
+      server: server,
+      currentPath: ref.read(fileListProvider).currentPath,
+      configuredDirectory:
+          ref.read(configProvider).valueOrNull?.downloadLocation ?? '',
     );
-    dragItem.add(Formats.fileUri(Uri.file(localPaths.first)));
+  }
+
+  DragItem _createWindowsRemoteDragItem({
+    required AppLocalizations l10n,
+    required RemoteFile file,
+    required Object payload,
+    required ServerConfig server,
+    required String currentPath,
+    required String configuredDirectory,
+  }) {
+    final dragItem = DragItem(suggestedName: file.name, localData: payload);
+    if (!file.isDirectory) {
+      final mimeType = lookupMimeType(file.name) ?? 'application/octet-stream';
+      // Keep file contents virtual: internal DropRegions only read localData,
+      // so they never trigger a download while moving a file inside RemoteSend.
+      dragItem.addVirtualFile(
+        format: SimpleFileFormat(
+          windowsFormats: [mimeType],
+          mimeTypes: [mimeType],
+        ),
+        storageSuggestion: VirtualFileStorage.temporaryFile,
+        provider: (sinkProvider, progress) {
+          unawaited(
+            _writeWindowsVirtualFile(
+              l10n: l10n,
+              file: file,
+              server: server,
+              currentPath: currentPath,
+              configuredDirectory: configuredDirectory,
+              sinkProvider: sinkProvider,
+              progress: progress,
+            ),
+          );
+        },
+      );
+    }
     return dragItem;
+  }
+
+  Future<void> _writeWindowsVirtualFile({
+    required AppLocalizations l10n,
+    required RemoteFile file,
+    required ServerConfig server,
+    required String currentPath,
+    required String configuredDirectory,
+    required VirtualFileEventSinkProvider sinkProvider,
+    required WriteProgress progress,
+  }) async {
+    EventSink? sink;
+    var sinkClosed = false;
+    try {
+      final localPath = await _ensureLocalCopy(
+        l10n,
+        file,
+        server: server,
+        configuredDirectory: configuredDirectory,
+        currentPath: currentPath,
+      );
+      if (localPath == null) {
+        throw StateError('Unable to prepare the remote file for dragging.');
+      }
+      final localFile = File(localPath);
+      final fileSize = await localFile.length();
+      sink = sinkProvider(fileSize: fileSize);
+      var sent = 0;
+      await for (final chunk in localFile.openRead()) {
+        sink.add(chunk);
+        sent += chunk.length;
+        if (fileSize > 0) {
+          progress.updateProgress((sent / fileSize).clamp(0.0, 1.0));
+        }
+      }
+      if (fileSize == 0) progress.updateProgress(1);
+      sink.close();
+      sinkClosed = true;
+    } catch (error, stackTrace) {
+      sink ??= sinkProvider(fileSize: 0);
+      if (!sinkClosed) {
+        sink.addError(error, stackTrace);
+        sink.close();
+      }
+    }
   }
 
   DragConfiguration? _expandWindowsDragConfiguration(
@@ -1231,20 +1303,28 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     if (configuration.items.isEmpty) return null;
     final first = configuration.items.first;
     final files = remoteFilesFromDragPayload(first.item.localData);
-    final localPaths = localPathsFromDragPayload(first.item.localData);
-    if (files == null ||
-        localPaths == null ||
-        files.length != localPaths.length ||
-        files.length <= 1) {
+    if (files == null) return configuration;
+    final externalFiles = files.where((file) => !file.isDirectory).toList();
+    if (externalFiles.isEmpty ||
+        (files.length == 1 && externalFiles.length == 1)) {
       return configuration;
     }
 
-    final dragItems = <DragConfigurationItem>[first];
-    for (var index = 1; index < files.length; index++) {
-      final item = DragItem(
-        suggestedName: files[index].name,
-        localData: first.item.localData,
-      )..add(Formats.fileUri(Uri.file(localPaths[index])));
+    final server = ref.read(activeFilesServerProvider);
+    if (server == null) return null;
+    final currentPath = ref.read(fileListProvider).currentPath;
+    final configuredDirectory =
+        ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
+    final dragItems = <DragConfigurationItem>[];
+    for (final file in externalFiles) {
+      final item = _createWindowsRemoteDragItem(
+        l10n: AppLocalizations.of(context)!,
+        file: file,
+        payload: first.item.localData!,
+        server: server,
+        currentPath: currentPath,
+        configuredDirectory: configuredDirectory,
+      );
       dragItems.add(
         DragConfigurationItem(
           item: item,
