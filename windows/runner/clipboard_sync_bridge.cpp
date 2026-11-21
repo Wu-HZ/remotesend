@@ -14,7 +14,7 @@
 
 namespace {
 constexpr UINT_PTR kReceiptPopupTimerId = 1;
-constexpr UINT kReceiptPopupDurationMs = 2500;
+constexpr UINT kReceiptPopupDurationMs = 2000;
 using V = flutter::EncodableValue;
 using M = flutter::EncodableMap;
 std::filesystem::path StorePath() {
@@ -177,8 +177,11 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
   }
   auto* owner = reinterpret_cast<ClipboardSyncBridge*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-  if (message == WM_TIMER && wparam == kReceiptPopupTimerId) {
-    KillTimer(window, kReceiptPopupTimerId);
+  if (message == WM_TIMER && owner != nullptr &&
+      owner->receipt_timer_id_ != 0 &&
+      static_cast<UINT_PTR>(wparam) == owner->receipt_timer_id_) {
+    KillTimer(window, owner->receipt_timer_id_);
+    owner->receipt_timer_id_ = 0;
     DestroyWindow(window);
     return 0;
   }
@@ -223,7 +226,13 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
     EndPaint(window, &paint);
     return 0;
   }
-  if (message == WM_NCDESTROY && owner) owner->receipt_popup_ = nullptr;
+  if (message == WM_NCDESTROY && owner) {
+    if (owner->receipt_timer_id_ != 0) {
+      KillTimer(window, owner->receipt_timer_id_);
+      owner->receipt_timer_id_ = 0;
+    }
+    owner->receipt_popup_ = nullptr;
+  }
   return DefWindowProcW(window, message, wparam, lparam);
 }
 
@@ -259,10 +268,12 @@ bool ClipboardSyncBridge::ShowReceiptPopup() {
   ShowWindow(receipt_popup_, SW_SHOWNOACTIVATE);
   SetWindowPos(receipt_popup_, HWND_TOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  if (!SetTimer(receipt_popup_, kReceiptPopupTimerId,
-                kReceiptPopupDurationMs, nullptr)) {
+  receipt_timer_id_ = SetTimer(receipt_popup_, kReceiptPopupTimerId,
+                               kReceiptPopupDurationMs, nullptr);
+  if (receipt_timer_id_ == 0) {
     DestroyWindow(receipt_popup_);
     receipt_popup_ = nullptr;
+    return true;
   }
   return true;
 }
@@ -298,14 +309,8 @@ void ClipboardSyncBridge::ShowClipboardNotification(const std::string& device_na
     wcscpy_s(icon.szTip, L"RemoteSend");
     tray_icon_added_ = Shell_NotifyIconW(NIM_ADD, &icon) == TRUE;
   }
-  if (tray_icon_added_ && newNotification) {
-    icon.uFlags = NIF_INFO;
-    icon.uTimeout = kReceiptPopupDurationMs;
-    wcscpy_s(icon.szInfoTitle, receipt_title_.substr(0, 63).c_str());
-    wcscpy_s(icon.szInfo, receipt_preview_.c_str());
-    icon.dwInfoFlags = NIIF_INFO;
-    Shell_NotifyIconW(NIM_MODIFY, &icon);
-  }
+  // The custom popup is the single notification surface. Avoid a second
+  // shell balloon whose lifetime is controlled by Windows and may be reset.
   if (newNotification) {
     FLASHWINFO flash{sizeof(FLASHWINFO), window_, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
     FlashWindowEx(&flash);
