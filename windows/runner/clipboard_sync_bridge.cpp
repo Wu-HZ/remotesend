@@ -31,6 +31,32 @@ UINT GetMonitorDpi(HMONITOR monitor) {
   FreeLibrary(shcore);
   return succeeded && dpi_x != 0 ? dpi_x : kDefaultDpi;
 }
+int PopupHeightForPreview(const std::wstring& preview, int width, UINT dpi) {
+  const int body_width = width - ScaleForDpi(94, dpi);
+  HDC dc = GetDC(nullptr);
+  if (!dc) return ScaleForDpi(170, dpi);
+  HFONT font = CreateFontW(ScaleForDpi(20, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                           L"Microsoft YaHei UI");
+  if (!font) {
+    ReleaseDC(nullptr, dc);
+    return ScaleForDpi(170, dpi);
+  }
+  HGDIOBJ previous = SelectObject(dc, font);
+  RECT text_rect{0, 0, body_width, 0};
+  DrawTextW(dc, preview.c_str(), -1, &text_rect,
+            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+  if (previous) SelectObject(dc, previous);
+  DeleteObject(font);
+  ReleaseDC(nullptr, dc);
+
+  const int minimum = ScaleForDpi(105, dpi);
+  const int maximum = ScaleForDpi(170, dpi);
+  const int desired = ScaleForDpi(52, dpi) +
+                      (text_rect.bottom - text_rect.top) + ScaleForDpi(10, dpi);
+  return desired < minimum ? minimum : (desired > maximum ? maximum : desired);
+}
 using V = flutter::EncodableValue;
 using M = flutter::EncodableMap;
 std::filesystem::path StorePath() {
@@ -262,6 +288,20 @@ bool ClipboardSyncBridge::ShowReceiptPopup() {
   // Refresh an active popup without restarting its timer. A burst of clipboard
   // updates therefore stays within one fixed display window.
   if (IsWindow(receipt_popup_)) {
+    RECT current{};
+    if (GetWindowRect(receipt_popup_, &current)) {
+      const int width = current.right - current.left;
+      const int height = PopupHeightForPreview(receipt_preview_, width, receipt_dpi_);
+      const HMONITOR monitor_handle = MonitorFromWindow(receipt_popup_, MONITOR_DEFAULTTONEAREST);
+      MONITORINFO monitor{sizeof(MONITORINFO)};
+      if (GetMonitorInfoW(monitor_handle, &monitor)) {
+        const int margin = ScaleForDpi(20, receipt_dpi_);
+        SetWindowPos(receipt_popup_, HWND_TOPMOST,
+                     monitor.rcWork.right - width - margin,
+                     monitor.rcWork.bottom - height - margin,
+                     width, height, SWP_NOACTIVATE);
+      }
+    }
     InvalidateRect(receipt_popup_, nullptr, TRUE);
     return false;
   }
@@ -282,7 +322,7 @@ bool ClipboardSyncBridge::ShowReceiptPopup() {
   if (!GetMonitorInfoW(target_monitor, &monitor)) return true;
   receipt_dpi_ = GetMonitorDpi(target_monitor);
   const int width = ScaleForDpi(440, receipt_dpi_);
-  const int height = ScaleForDpi(170, receipt_dpi_);
+  const int height = PopupHeightForPreview(receipt_preview_, width, receipt_dpi_);
   const int margin = ScaleForDpi(20, receipt_dpi_);
   receipt_popup_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                                     WS_EX_LAYERED | WS_EX_TRANSPARENT,
