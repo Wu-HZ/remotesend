@@ -52,6 +52,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   bool _isFileSearchOpen = false;
   final Set<String> _selectedFileKeys = <String>{};
   String? _lastSelectedFileKey;
+  String? _hoveredWindowsDropKey;
+  String? _activeWindowsDragKey;
   bool _fabVisible = true;
 
   bool get _usesMouseDrags {
@@ -980,8 +982,21 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     );
 
     if (ref.read(windowsNativeDragAndDropSupportedProvider)) {
+      final dropKey = 'parent:$parentPath';
       return _buildWindowsDropRegion(
-        child: item,
+        highlightKey: dropKey,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          decoration: _hoveredWindowsDropKey == dropKey
+              ? BoxDecoration(
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.primaryContainer.withAlpha(180),
+                  borderRadius: BorderRadius.circular(8),
+                )
+              : null,
+          child: item,
+        ),
         canAccept: (_) => true,
         onAccept: (files) => _moveRemoteFilesToFolder(l10n, files, parentPath),
       );
@@ -1093,14 +1108,21 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     );
     final draggable = useNativeWindowsDrag
         ? DragItemWidget(
-            dragItemProvider: (_) => _provideWindowsDragItem(l10n, file),
+            dragItemProvider: (request) =>
+                _provideWindowsDragItem(l10n, file, request.session),
             allowedOperations: () => const [
               DropOperation.copy,
               DropOperation.move,
             ],
+            dragBuilder: (context, child) => _buildDragFeedback(l10n, file),
             child: DraggableWidget(
               onDragConfiguration: _expandWindowsDragConfiguration,
-              child: swipeableItem,
+              child: Opacity(
+                opacity: _activeWindowsDragKey == _fileSelectionKey(file)
+                    ? 0.35
+                    : 1,
+                child: swipeableItem,
+              ),
             ),
           )
         : _usesMouseDrags
@@ -1127,8 +1149,19 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       final destinationPath = currentPath.isEmpty
           ? file.name
           : '$currentPath/${file.name}';
+      final dropKey = 'folder:${_remotePathForFile(file)}';
       return _buildWindowsDropRegion(
-        child: draggable,
+        highlightKey: dropKey,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          decoration: _hoveredWindowsDropKey == dropKey
+              ? BoxDecoration(
+                  color: colors.primaryContainer.withAlpha(180),
+                  borderRadius: BorderRadius.circular(8),
+                )
+              : null,
+          child: draggable,
+        ),
         canAccept: (files) => !files.any((source) => source.name == file.name),
         onAccept: (files) =>
             _moveRemoteFilesToFolder(l10n, files, destinationPath),
@@ -1160,7 +1193,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   Future<DragItem?> _provideWindowsDragItem(
     AppLocalizations l10n,
     RemoteFile file,
+    DragSession session,
   ) async {
+    _trackWindowsDragSession(session, file);
     final server = ref.read(activeFilesServerProvider);
     if (server == null) return null;
     final items = _itemsForMove(file);
@@ -1225,10 +1260,33 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     );
   }
 
+  void _trackWindowsDragSession(DragSession session, RemoteFile file) {
+    final dragKey = _fileSelectionKey(file);
+    void updateDragging() {
+      if (!mounted) return;
+      final nextKey = session.dragging.value ? dragKey : null;
+      if (_activeWindowsDragKey != nextKey) {
+        setState(() => _activeWindowsDragKey = nextKey);
+      }
+    }
+
+    void onCompleted() {
+      session.dragging.removeListener(updateDragging);
+      session.dragCompleted.removeListener(onCompleted);
+      if (mounted && _activeWindowsDragKey == dragKey) {
+        setState(() => _activeWindowsDragKey = null);
+      }
+    }
+
+    session.dragging.addListener(updateDragging);
+    session.dragCompleted.addListener(onCompleted);
+  }
+
   Widget _buildWindowsDropRegion({
     required Widget child,
     required bool Function(List<RemoteFile>) canAccept,
     required Future<void> Function(List<RemoteFile>) onAccept,
+    String? highlightKey,
   }) {
     List<RemoteFile>? filesFor(DropSession session) {
       if (session.items.isEmpty) return null;
@@ -1243,6 +1301,27 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             ? DropOperation.move
             : DropOperation.none;
       },
+      onDropEnter: highlightKey == null
+          ? null
+          : (_) {
+              if (_hoveredWindowsDropKey != highlightKey && mounted) {
+                setState(() => _hoveredWindowsDropKey = highlightKey);
+              }
+            },
+      onDropLeave: highlightKey == null
+          ? null
+          : (_) {
+              if (_hoveredWindowsDropKey == highlightKey && mounted) {
+                setState(() => _hoveredWindowsDropKey = null);
+              }
+            },
+      onDropEnded: highlightKey == null
+          ? null
+          : (_) {
+              if (_hoveredWindowsDropKey == highlightKey && mounted) {
+                setState(() => _hoveredWindowsDropKey = null);
+              }
+            },
       onPerformDrop: (event) async {
         final files = filesFor(event.session);
         if (files != null && canAccept(files)) await onAccept(files);
