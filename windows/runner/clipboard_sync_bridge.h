@@ -17,6 +17,7 @@ class ClipboardSyncBridge {
   bool tray_icon_added_ = false;
   HWND receipt_popup_ = nullptr;
   UINT_PTR receipt_timer_id_ = 0;
+  UINT receipt_dpi_ = 96;
   std::wstring receipt_title_;
   std::wstring receipt_preview_;
   static LRESULT CALLBACK ReceiptWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);

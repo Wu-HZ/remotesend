@@ -15,6 +15,22 @@
 namespace {
 constexpr UINT_PTR kReceiptPopupTimerId = 1;
 constexpr UINT kReceiptPopupDurationMs = 2000;
+constexpr UINT kDefaultDpi = 96;
+int ScaleForDpi(int value, UINT dpi) {
+  return MulDiv(value, static_cast<int>(dpi), static_cast<int>(kDefaultDpi));
+}
+UINT GetMonitorDpi(HMONITOR monitor) {
+  using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+  HMODULE shcore = LoadLibraryW(L"shcore.dll");
+  if (!shcore) return kDefaultDpi;
+  auto get_dpi = reinterpret_cast<GetDpiForMonitorFn>(
+      GetProcAddress(shcore, "GetDpiForMonitor"));
+  UINT dpi_x = kDefaultDpi;
+  UINT dpi_y = kDefaultDpi;
+  const bool succeeded = get_dpi && SUCCEEDED(get_dpi(monitor, 0, &dpi_x, &dpi_y));
+  FreeLibrary(shcore);
+  return succeeded && dpi_x != 0 ? dpi_x : kDefaultDpi;
+}
 using V = flutter::EncodableValue;
 using M = flutter::EncodableMap;
 std::filesystem::path StorePath() {
@@ -194,16 +210,20 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
     HBRUSH background = CreateSolidBrush(RGB(37, 43, 57));
     FillRect(dc, &rect, background);
     DeleteObject(background);
+    const UINT dpi = owner ? owner->receipt_dpi_ : kDefaultDpi;
+    const int icon_size = ScaleForDpi(40, dpi);
     HICON app_icon = static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON),
-                                                  IMAGE_ICON, 40, 40, LR_DEFAULTCOLOR));
+                                                  IMAGE_ICON, icon_size, icon_size, LR_DEFAULTCOLOR));
     if (app_icon) {
-      DrawIconEx(dc, 18, 17, app_icon, 40, 40, 0, nullptr, DI_NORMAL);
+      DrawIconEx(dc, ScaleForDpi(18, dpi), ScaleForDpi(17, dpi), app_icon,
+                 icon_size, icon_size, 0, nullptr, DI_NORMAL);
       DestroyIcon(app_icon);
     }
     SetBkMode(dc, TRANSPARENT);
     if (owner) {
-      RECT title{76, 14, rect.right - 16, 45};
-      HFONT title_font = CreateFontW(21, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+      RECT title{ScaleForDpi(76, dpi), ScaleForDpi(14, dpi),
+                 rect.right - ScaleForDpi(16, dpi), ScaleForDpi(45, dpi)};
+      HFONT title_font = CreateFontW(ScaleForDpi(24, dpi), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                      DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
       HGDIOBJ previous = title_font ? SelectObject(dc, title_font) : nullptr;
@@ -212,12 +232,14 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
                 DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
       if (previous) SelectObject(dc, previous);
       if (title_font) DeleteObject(title_font);
-      HFONT text_font = CreateFontW(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+      HFONT text_font = CreateFontW(ScaleForDpi(20, dpi), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                                     DEFAULT_PITCH | FF_DONTCARE, L"Microsoft YaHei UI");
       previous = text_font ? SelectObject(dc, text_font) : nullptr;
       SetTextColor(dc, RGB(222, 229, 240));
-      RECT body{76, 52, rect.right - 18, rect.bottom - 10};
+      RECT body{ScaleForDpi(76, dpi), ScaleForDpi(52, dpi),
+                rect.right - ScaleForDpi(18, dpi),
+                rect.bottom - ScaleForDpi(10, dpi)};
       DrawTextW(dc, owner->receipt_preview_.c_str(), -1, &body,
                 DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
       if (previous) SelectObject(dc, previous);
@@ -255,13 +277,18 @@ bool ClipboardSyncBridge::ShowReceiptPopup() {
   if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return true;
   POINT cursor{};
   GetCursorPos(&cursor);
+  const HMONITOR target_monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
   MONITORINFO monitor{sizeof(MONITORINFO)};
-  if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) return true;
-  const int width = 440, height = 170;
+  if (!GetMonitorInfoW(target_monitor, &monitor)) return true;
+  receipt_dpi_ = GetMonitorDpi(target_monitor);
+  const int width = ScaleForDpi(440, receipt_dpi_);
+  const int height = ScaleForDpi(170, receipt_dpi_);
+  const int margin = ScaleForDpi(20, receipt_dpi_);
   receipt_popup_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                                     WS_EX_LAYERED | WS_EX_TRANSPARENT,
                                     kClass, L"", WS_POPUP,
-                                    monitor.rcWork.right - width - 20, monitor.rcWork.bottom - height - 20,
+                                    monitor.rcWork.right - width - margin,
+                                    monitor.rcWork.bottom - height - margin,
                                     width, height, nullptr, nullptr, cls.hInstance, this);
   if (!receipt_popup_) return true;
   SetLayeredWindowAttributes(receipt_popup_, 0, 245, LWA_ALPHA);
