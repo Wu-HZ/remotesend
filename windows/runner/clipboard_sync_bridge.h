@@ -20,6 +20,6 @@ class ClipboardSyncBridge {
   std::wstring receipt_preview_;
   static LRESULT CALLBACK ReceiptWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
   void ShowClipboardNotification(const std::string& device_name, const std::string& text, const std::string& locale);
-  void ShowReceiptPopup();
+  bool ShowReceiptPopup();
 };
 #endif

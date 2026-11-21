@@ -13,6 +13,8 @@
 #include <vector>
 
 namespace {
+constexpr UINT_PTR kReceiptPopupTimerId = 1;
+constexpr UINT kReceiptPopupDurationMs = 2500;
 using V = flutter::EncodableValue;
 using M = flutter::EncodableMap;
 std::filesystem::path StorePath() {
@@ -175,7 +177,8 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
     SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
   }
   auto* owner = reinterpret_cast<ClipboardSyncBridge*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-  if (message == WM_TIMER) {
+  if (message == WM_TIMER && wparam == kReceiptPopupTimerId) {
+    KillTimer(window, kReceiptPopupTimerId);
     DestroyWindow(window);
     return 0;
   }
@@ -224,7 +227,15 @@ LRESULT CALLBACK ClipboardSyncBridge::ReceiptWindowProc(HWND window, UINT messag
   return DefWindowProcW(window, message, wparam, lparam);
 }
 
-void ClipboardSyncBridge::ShowReceiptPopup() {
+bool ClipboardSyncBridge::ShowReceiptPopup() {
+  // Refresh an active popup without restarting its timer. A burst of clipboard
+  // updates therefore stays within one fixed display window.
+  if (IsWindow(receipt_popup_)) {
+    InvalidateRect(receipt_popup_, nullptr, TRUE);
+    return false;
+  }
+  receipt_popup_ = nullptr;
+
   // Show the received text without activating the app, even when minimized.
   // The preview is bounded; the complete text remains in the OS clipboard and local history.
   static constexpr wchar_t kClass[] = L"RemoteSendClipboardReceipt";
@@ -232,24 +243,28 @@ void ClipboardSyncBridge::ShowReceiptPopup() {
   cls.lpfnWndProc = ReceiptWindowProc;
   cls.hInstance = GetModuleHandleW(nullptr);
   cls.lpszClassName = kClass;
-  if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
-  if (IsWindow(receipt_popup_)) DestroyWindow(receipt_popup_);
+  if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return true;
   POINT cursor{};
   GetCursorPos(&cursor);
   MONITORINFO monitor{sizeof(MONITORINFO)};
-  if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+  if (!GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &monitor)) return true;
   const int width = 440, height = 170;
   receipt_popup_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                                     WS_EX_LAYERED | WS_EX_TRANSPARENT,
                                     kClass, L"", WS_POPUP,
                                     monitor.rcWork.right - width - 20, monitor.rcWork.bottom - height - 20,
                                     width, height, nullptr, nullptr, cls.hInstance, this);
-  if (!receipt_popup_) return;
+  if (!receipt_popup_) return true;
   SetLayeredWindowAttributes(receipt_popup_, 0, 245, LWA_ALPHA);
   ShowWindow(receipt_popup_, SW_SHOWNOACTIVATE);
   SetWindowPos(receipt_popup_, HWND_TOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  SetTimer(receipt_popup_, 1, 4500, nullptr);
+  if (!SetTimer(receipt_popup_, kReceiptPopupTimerId,
+                kReceiptPopupDurationMs, nullptr)) {
+    DestroyWindow(receipt_popup_);
+    receipt_popup_ = nullptr;
+  }
+  return true;
 }
 
 void ClipboardSyncBridge::ShowClipboardNotification(const std::string& device_name,
@@ -272,7 +287,7 @@ void ClipboardSyncBridge::ShowClipboardNotification(const std::string& device_na
     receipt_preview_.resize(end);
     receipt_preview_ += L"…";
   }
-  ShowReceiptPopup();
+  const bool newNotification = ShowReceiptPopup();
   NOTIFYICONDATAW icon{};
   icon.cbSize = sizeof(icon);
   icon.hWnd = window_;
@@ -283,13 +298,16 @@ void ClipboardSyncBridge::ShowClipboardNotification(const std::string& device_na
     wcscpy_s(icon.szTip, L"RemoteSend");
     tray_icon_added_ = Shell_NotifyIconW(NIM_ADD, &icon) == TRUE;
   }
-  if (tray_icon_added_) {
+  if (tray_icon_added_ && newNotification) {
     icon.uFlags = NIF_INFO;
+    icon.uTimeout = kReceiptPopupDurationMs;
     wcscpy_s(icon.szInfoTitle, receipt_title_.substr(0, 63).c_str());
     wcscpy_s(icon.szInfo, receipt_preview_.c_str());
     icon.dwInfoFlags = NIIF_INFO;
     Shell_NotifyIconW(NIM_MODIFY, &icon);
   }
-  FLASHWINFO flash{sizeof(FLASHWINFO), window_, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
-  FlashWindowEx(&flash);
+  if (newNotification) {
+    FLASHWINFO flash{sizeof(FLASHWINFO), window_, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+    FlashWindowEx(&flash);
+  }
 }
