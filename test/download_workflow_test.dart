@@ -209,6 +209,7 @@ void main() {
       overrides: [
         configProvider.overrideWith((ref) => config),
         cameraSupportedProvider.overrideWithValue(false),
+        windowsNativeDragAndDropSupportedProvider.overrideWithValue(false),
         downloadPathServiceProvider.overrideWithValue(paths),
         androidApkInstallerSupportedProvider.overrideWithValue(true),
         androidApkInstallerServiceProvider.overrideWithValue(apkInstaller),

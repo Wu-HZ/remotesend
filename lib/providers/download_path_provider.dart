@@ -27,6 +27,10 @@ final androidApkInstallerSupportedProvider = Provider<bool>(
   (ref) => Platform.isAndroid,
 );
 
+final windowsNativeDragAndDropSupportedProvider = Provider<bool>(
+  (ref) => Platform.isWindows,
+);
+
 final androidApkInstallerServiceProvider = Provider<AndroidApkInstallerService>(
   (ref) => const AndroidApkInstallerService(),
 );

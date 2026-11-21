@@ -101,6 +101,7 @@ void main() {
           ),
         ),
         cameraSupportedProvider.overrideWithValue(false),
+        windowsNativeDragAndDropSupportedProvider.overrideWithValue(false),
         webDavFilesServiceProvider.overrideWithValue(service),
         downloadSourceServiceProvider.overrideWithValue((server) => service),
         filesConnectionStatusProvider.overrideWith(

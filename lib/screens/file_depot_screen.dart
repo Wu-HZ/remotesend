@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:super_clipboard/super_clipboard.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import '../l10n/app_localizations.dart';
 import '../models/server_config.dart';
 import '../providers/config_provider.dart';
@@ -23,6 +24,7 @@ import '../services/android_apk_installer_service.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
+import '../utils/remote_file_drag_payload.dart';
 import '../widgets/file_swipe_selector.dart';
 import '../widgets/server_list_panel.dart';
 import '../widgets/storage_usage_widget.dart';
@@ -402,6 +404,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                       activeServer: activeServer,
                       onServerSelected: _switchFilesServer,
                       onFileDropped: _uploadDroppedItemsToServer,
+                      useNativeDragAndDrop: ref.read(
+                        windowsNativeDragAndDropSupportedProvider,
+                      ),
                     ),
                   Expanded(
                     child: Column(
@@ -974,6 +979,14 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       },
     );
 
+    if (ref.read(windowsNativeDragAndDropSupportedProvider)) {
+      return _buildWindowsDropRegion(
+        child: item,
+        canAccept: (_) => true,
+        onAccept: (files) => _moveRemoteFilesToFolder(l10n, files, parentPath),
+      );
+    }
+
     return DragTarget<RemoteFile>(
       onWillAcceptWithDetails: (details) => true,
       onAcceptWithDetails: (details) =>
@@ -1075,7 +1088,22 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       ),
     );
 
-    final draggable = _usesMouseDrags
+    final useNativeWindowsDrag = ref.read(
+      windowsNativeDragAndDropSupportedProvider,
+    );
+    final draggable = useNativeWindowsDrag
+        ? DragItemWidget(
+            dragItemProvider: (_) => _provideWindowsDragItem(l10n, file),
+            allowedOperations: () => const [
+              DropOperation.copy,
+              DropOperation.move,
+            ],
+            child: DraggableWidget(
+              onDragConfiguration: _expandWindowsDragConfiguration,
+              child: swipeableItem,
+            ),
+          )
+        : _usesMouseDrags
         ? Draggable<RemoteFile>(
             data: file,
             feedback: _buildDragFeedback(l10n, file),
@@ -1093,6 +1121,19 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           );
 
     if (!isDirectory) return draggable;
+
+    if (useNativeWindowsDrag) {
+      final currentPath = ref.read(fileListProvider).currentPath;
+      final destinationPath = currentPath.isEmpty
+          ? file.name
+          : '$currentPath/${file.name}';
+      return _buildWindowsDropRegion(
+        child: draggable,
+        canAccept: (files) => !files.any((source) => source.name == file.name),
+        onAccept: (files) =>
+            _moveRemoteFilesToFolder(l10n, files, destinationPath),
+      );
+    }
 
     return DragTarget<RemoteFile>(
       onWillAcceptWithDetails: (details) =>
@@ -1113,6 +1154,100 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           child: draggable,
         );
       },
+    );
+  }
+
+  Future<DragItem?> _provideWindowsDragItem(
+    AppLocalizations l10n,
+    RemoteFile file,
+  ) async {
+    final server = ref.read(activeFilesServerProvider);
+    if (server == null) return null;
+    final items = _itemsForMove(file);
+    final root = ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
+    final currentPath = ref.read(fileListProvider).currentPath;
+    final localPaths = <String>[];
+    for (final item in items) {
+      final localPath = await _ensureLocalCopy(
+        l10n,
+        item,
+        server: server,
+        configuredDirectory: root,
+        currentPath: currentPath,
+      );
+      if (!mounted || localPath == null) return null;
+      localPaths.add(localPath);
+    }
+    if (items.isEmpty) return null;
+
+    final payload = createRemoteFileDragPayload(items, localPaths);
+    final dragItem = DragItem(
+      suggestedName: items.first.name,
+      localData: payload,
+    );
+    dragItem.add(Formats.fileUri(Uri.file(localPaths.first)));
+    return dragItem;
+  }
+
+  DragConfiguration? _expandWindowsDragConfiguration(
+    DragConfiguration configuration,
+    DragSession session,
+  ) {
+    if (configuration.items.isEmpty) return null;
+    final first = configuration.items.first;
+    final files = remoteFilesFromDragPayload(first.item.localData);
+    final localPaths = localPathsFromDragPayload(first.item.localData);
+    if (files == null ||
+        localPaths == null ||
+        files.length != localPaths.length ||
+        files.length <= 1) {
+      return configuration;
+    }
+
+    final dragItems = <DragConfigurationItem>[first];
+    for (var index = 1; index < files.length; index++) {
+      final item = DragItem(
+        suggestedName: files[index].name,
+        localData: first.item.localData,
+      )..add(Formats.fileUri(Uri.file(localPaths[index])));
+      dragItems.add(
+        DragConfigurationItem(
+          item: item,
+          image: first.image,
+          liftImage: first.liftImage,
+        ),
+      );
+    }
+    return DragConfiguration(
+      items: dragItems,
+      allowedOperations: configuration.allowedOperations,
+      options: configuration.options,
+    );
+  }
+
+  Widget _buildWindowsDropRegion({
+    required Widget child,
+    required bool Function(List<RemoteFile>) canAccept,
+    required Future<void> Function(List<RemoteFile>) onAccept,
+  }) {
+    List<RemoteFile>? filesFor(DropSession session) {
+      if (session.items.isEmpty) return null;
+      return remoteFilesFromDragPayload(session.items.first.localData);
+    }
+
+    return DropRegion(
+      formats: const [],
+      onDropOver: (event) {
+        final files = filesFor(event.session);
+        return files != null && canAccept(files)
+            ? DropOperation.move
+            : DropOperation.none;
+      },
+      onPerformDrop: (event) async {
+        final files = filesFor(event.session);
+        if (files != null && canAccept(files)) await onAccept(files);
+      },
+      child: child,
     );
   }
 
@@ -1201,8 +1336,15 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     AppLocalizations l10n,
     RemoteFile source,
     String destinationPath,
+  ) => _moveRemoteFilesToFolder(l10n, _itemsForMove(source), destinationPath);
+
+  Future<void> _moveRemoteFilesToFolder(
+    AppLocalizations l10n,
+    List<RemoteFile> items,
+    String destinationPath,
   ) async {
-    final items = _itemsForMove(source);
+    if (items.isEmpty) return;
+    final source = items.first;
     final sourcePaths = items.map(_remotePathForFile).toList();
     final directoryPaths = items
         .where((item) => item.isDirectory)

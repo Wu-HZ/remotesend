@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import '../l10n/app_localizations.dart';
 import '../models/server_config.dart';
 import '../providers/ui_state_provider.dart';
 import '../services/webdav_service.dart';
+import '../utils/remote_file_drag_payload.dart';
 
 /// A vertical server switcher for wide content layouts.
 class ServerListPanel extends ConsumerWidget {
@@ -14,6 +16,7 @@ class ServerListPanel extends ConsumerWidget {
     required this.activeServer,
     required this.onServerSelected,
     this.onFileDropped,
+    this.useNativeDragAndDrop = false,
   });
 
   final AppLocalizations l10n;
@@ -21,6 +24,7 @@ class ServerListPanel extends ConsumerWidget {
   final ServerConfig? activeServer;
   final ValueChanged<ServerConfig> onServerSelected;
   final Future<void> Function(ServerConfig, RemoteFile)? onFileDropped;
+  final bool useNativeDragAndDrop;
 
   static const _expandedWidth = 180.0;
   static const _collapsedWidth = 64.0;
@@ -56,7 +60,12 @@ class ServerListPanel extends ConsumerWidget {
               padding: EdgeInsets.zero,
               children: [
                 for (final server in servers)
-                  _buildServerItem(colorScheme, server, isCollapsed),
+                  _buildServerItem(
+                    colorScheme,
+                    server,
+                    isCollapsed,
+                    useNativeDragAndDrop,
+                  ),
               ],
             ),
           ),
@@ -69,6 +78,7 @@ class ServerListPanel extends ConsumerWidget {
     ColorScheme colorScheme,
     ServerConfig server,
     bool isCollapsed,
+    bool useNativeDragAndDrop,
   ) {
     final isActive = server.id == activeServer?.id;
 
@@ -135,6 +145,30 @@ class ServerListPanel extends ConsumerWidget {
     );
 
     if (onFileDropped == null) return item;
+
+    if (useNativeDragAndDrop) {
+      List<RemoteFile>? filesFor(DropSession session) {
+        if (session.items.isEmpty) return null;
+        return remoteFilesFromDragPayload(session.items.first.localData);
+      }
+
+      return DropRegion(
+        formats: const [],
+        onDropOver: (event) {
+          final files = filesFor(event.session);
+          return !isActive && files != null
+              ? DropOperation.copy
+              : DropOperation.none;
+        },
+        onPerformDrop: (event) async {
+          final files = filesFor(event.session);
+          if (!isActive && files != null && files.isNotEmpty) {
+            await onFileDropped!(server, files.first);
+          }
+        },
+        child: item,
+      );
+    }
 
     return DragTarget<RemoteFile>(
       onWillAcceptWithDetails: (details) => !isActive,

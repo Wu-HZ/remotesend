@@ -12,6 +12,7 @@ import 'package:remote_send/models/app_config.dart';
 import 'package:remote_send/models/server_config.dart';
 import 'package:remote_send/providers/camera_capture_provider.dart';
 import 'package:remote_send/providers/config_provider.dart';
+import 'package:remote_send/providers/download_path_provider.dart';
 import 'package:remote_send/providers/upload_queue_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
@@ -147,6 +148,7 @@ void main() {
           ),
         ),
         cameraSupportedProvider.overrideWithValue(false),
+        windowsNativeDragAndDropSupportedProvider.overrideWithValue(false),
         webDavFilesServiceProvider.overrideWithValue(service),
         filesConnectionStatusProvider.overrideWith(
           (ref) => _Connected(service),
