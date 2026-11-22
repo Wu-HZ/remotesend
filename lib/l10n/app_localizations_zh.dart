@@ -363,6 +363,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get download => '下载';
 
   @override
+  String get shareFiles => '分享';
+
+  @override
   String get downloadFolder => '下载文件夹';
 
   @override

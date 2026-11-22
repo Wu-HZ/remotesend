@@ -117,6 +117,7 @@
   "folder": "文件夹",
   "file": "文件",
   "download": "下载",
+  "shareFiles": "分享",
   "downloadFolder": "下载文件夹",
   "uploadToServer": "上传到服务器",
   "selectTargetServer": "选择目标服务器",

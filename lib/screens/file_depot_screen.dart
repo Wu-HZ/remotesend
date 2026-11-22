@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:mime/mime.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import '../l10n/app_localizations.dart';
@@ -294,6 +295,13 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       builder: (context, constraints) {
         final showServerList =
             servers.length > 1 && constraints.maxWidth >= 650;
+        final supportsFileSharing =
+            Theme.of(context).platform == TargetPlatform.android;
+        final selectedShareableFiles = supportsFileSharing
+            ? fileListState.files
+                  .where((file) => _isFileSelected(file) && !file.isDirectory)
+                  .toList()
+            : const <RemoteFile>[];
 
         return Scaffold(
           appBar: AppBar(
@@ -366,6 +374,12 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
               // Server selector
               if (servers.isNotEmpty)
                 _buildServerSelector(l10n, activeServer, servers),
+              if (selectedShareableFiles.isNotEmpty)
+                IconButton(
+                  onPressed: () => _shareFiles(l10n, selectedShareableFiles),
+                  icon: const Icon(Icons.share_outlined),
+                  tooltip: l10n.shareFiles,
+                ),
               if (_selectedFileKeys.isNotEmpty)
                 IconButton(
                   onPressed: _clearFileSelection,
@@ -1067,6 +1081,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           ),
         ),
         trailing: PopupMenuButton<String>(
+          key: ValueKey('file-actions-${_fileSelectionKey(file)}'),
           onSelected: (value) => _handleFileAction(l10n, value, file),
           itemBuilder: (context) => _buildFileMenuItems(l10n, file),
         ),
@@ -1566,8 +1581,23 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final hasOtherServer = ref
         .read(enabledServersProvider)
         .any((server) => server.id != activeServerId);
+    final hasShareableFile = _itemsForMove(
+      file,
+    ).any((item) => !item.isDirectory);
 
     return [
+      if (Theme.of(context).platform == TargetPlatform.android &&
+          hasShareableFile)
+        PopupMenuItem(
+          value: 'share',
+          child: Row(
+            children: [
+              const Icon(Icons.share_outlined),
+              const SizedBox(width: 8),
+              Text(l10n.shareFiles),
+            ],
+          ),
+        ),
       PopupMenuItem(
         value: 'download',
         child: Row(
@@ -1755,6 +1785,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           _downloadFile(l10n, file);
         }
         break;
+      case 'share':
+        _shareFiles(l10n, _itemsForMove(file));
+        break;
       case 'uploadToServer':
         _prepareItemsForPendingUpload(l10n, file);
         break;
@@ -1767,6 +1800,55 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       case 'delete':
         _confirmDelete(l10n, file);
         break;
+    }
+  }
+
+  Future<void> _shareFiles(
+    AppLocalizations l10n,
+    List<RemoteFile> remoteFiles,
+  ) async {
+    final files = remoteFiles.where((file) => !file.isDirectory).toList();
+    if (files.isEmpty) return;
+    final server = ref.read(activeFilesServerProvider);
+    if (server == null) return;
+
+    final configuredDirectory =
+        ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
+    final currentPath = ref.read(fileListProvider).currentPath;
+    try {
+      final localPaths = <String>[];
+      for (final file in files) {
+        final localPath = await _ensureLocalCopy(
+          l10n,
+          file,
+          server: server,
+          configuredDirectory: configuredDirectory,
+          currentPath: currentPath,
+          showDownloadNotification: false,
+        );
+        if (localPath != null) localPaths.add(localPath);
+      }
+      if (!mounted) return;
+      if (localPaths.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(l10n.downloadFailed)));
+        return;
+      }
+      await SharePlus.instance.share(
+        ShareParams(
+          files: localPaths.map((path) => XFile(path)).toList(),
+          title: l10n.shareFiles,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.error(error.toString())),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -1851,6 +1933,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     required ServerConfig server,
     required String configuredDirectory,
     required String currentPath,
+    bool showDownloadNotification = true,
   }) async {
     await ref.read(downloadCacheProvider.notifier).ready;
     if (!mounted) return null;
@@ -1876,6 +1959,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         sourceServer: server,
         configuredDirectory: configuredDirectory,
         sourceRemoteName: remoteName,
+        showNotification: showDownloadNotification,
       );
     }
     if (!mounted) return null;
@@ -2233,6 +2317,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     String? configuredDirectory,
     String? sourceRemoteName,
     bool installApkAfterDownload = false,
+    bool showNotification = true,
   }) async {
     try {
       final shouldInstallApk =
@@ -2296,7 +2381,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             );
       }
 
-      if (mounted) {
+      if (mounted && showNotification) {
         // Skip if state was cleared by user during download
         final dlState = ref.read(downloadStateProvider);
         if (dlState.items.isEmpty && !dlState.isDownloading) return;
@@ -2348,7 +2433,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && showNotification) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.error(e.toString())),

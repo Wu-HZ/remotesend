@@ -156,6 +156,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Android file menu offers sharing for files', (tester) async {
+    await show(tester, platform: TargetPlatform.android);
+    await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOneWidget);
+  });
+
+  testWidgets('Android selection toolbar exposes multi-file sharing', (
+    tester,
+  ) async {
+    await show(tester, platform: TargetPlatform.android);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('分享'), findsOneWidget);
+  });
+
   testWidgets(
     'a normal tap previews text but taps in selection mode never open it',
     (tester) async {

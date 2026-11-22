@@ -756,6 +756,12 @@ abstract class AppLocalizations {
   /// **'Download'**
   String get download;
 
+  /// No description provided for @shareFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get shareFiles;
+
   /// No description provided for @downloadFolder.
   ///
   /// In en, this message translates to:

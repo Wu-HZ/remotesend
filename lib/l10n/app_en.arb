@@ -158,6 +158,7 @@
   "folder": "Folder",
   "file": "File",
   "download": "Download",
+  "shareFiles": "Share",
   "downloadFolder": "Download Folder",
   "uploadToServer": "Upload to Server",
   "selectTargetServer": "Select target server",

@@ -388,6 +388,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get download => 'Download';
 
   @override
+  String get shareFiles => 'Share';
+
+  @override
   String get downloadFolder => 'Download Folder';
 
   @override
