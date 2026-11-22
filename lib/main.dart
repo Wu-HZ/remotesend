@@ -8,6 +8,7 @@ import 'package:cross_file/cross_file.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:share_handler/share_handler.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import 'l10n/app_localizations.dart';
 import 'providers/app_visibility_provider.dart';
 import 'providers/clipboard_sync_provider.dart';
@@ -381,88 +382,136 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     final isConnected =
         connectionStatus.state == WebDavConnectionState.connected;
 
-    return DropTarget(
-      onDragEntered: (details) {
-        setState(() => _isDragging = true);
-      },
-      onDragExited: (details) {
-        setState(() => _isDragging = false);
-      },
-      onDragDone: (details) {
-        setState(() => _isDragging = false);
-        final config = ref.read(configProvider).valueOrNull;
-        final dragMode = config?.dragMode ?? 'instant';
-        if (dragMode == 'pending' || isConnected) {
-          _handleDroppedFiles(details.files);
-        } else {
-          // Instant mode with no connection: still try, upload queue
-          // will detect the connection error and fallback to pending.
-          _handleDroppedFiles(details.files);
-        }
-      },
-      child: Stack(
-        children: [
-          const HomeScreen(),
-          // Global drag overlay
-          if (_isDragging)
-            Positioned.fill(
-              child: Builder(
-                builder: (context) {
-                  final l10n = AppLocalizations.of(context);
-                  return Material(
-                    color: Colors.black.withAlpha(150),
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(32),
-                        decoration: BoxDecoration(
-                          color: isConnected ? Colors.blue : Colors.orange,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              isConnected
-                                  ? Icons.cloud_upload
-                                  : Icons.cloud_off,
-                              size: 64,
+    void setDragging(bool value) {
+      if (mounted && _isDragging != value) setState(() => _isDragging = value);
+    }
+
+    final child = Stack(
+      children: [
+        const HomeScreen(),
+        // Global drag overlay
+        if (_isDragging)
+          Positioned.fill(
+            child: Builder(
+              builder: (context) {
+                final l10n = AppLocalizations.of(context);
+                return Material(
+                  color: Colors.black.withAlpha(150),
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(32),
+                      decoration: BoxDecoration(
+                        color: isConnected ? Colors.blue : Colors.orange,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isConnected ? Icons.cloud_upload : Icons.cloud_off,
+                            size: 64,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            isConnected
+                                ? (l10n?.dropFilesToUpload ??
+                                      'Drop files here to upload')
+                                : (l10n?.connectToWebDavFirst ??
+                                      'Connect to WebDAV first'),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
                               color: Colors.white,
                             ),
-                            const SizedBox(height: 16),
+                          ),
+                          if (!isConnected) ...[
+                            const SizedBox(height: 8),
                             Text(
-                              isConnected
-                                  ? (l10n?.dropFilesToUpload ??
-                                        'Drop files here to upload')
-                                  : (l10n?.connectToWebDavFirst ??
-                                        'Connect to WebDAV first'),
+                              l10n?.goToSettingsToConfigureConnection ??
+                                  'Go to Settings to configure connection',
                               style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                                fontSize: 14,
+                                color: Colors.white70,
                               ),
                             ),
-                            if (!isConnected) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                l10n?.goToSettingsToConfigureConnection ??
-                                    'Go to Settings to configure connection',
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ],
                           ],
-                        ),
+                        ],
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
-        ],
-      ),
+          ),
+      ],
     );
+
+    if (Platform.isWindows) {
+      // super_native_extensions owns the HWND drop target on Windows, which
+      // supersedes desktop_drop's OLE target. Handle external CF_HDROP files
+      // through the same native DropRegion used by internal RemoteSend drags.
+      return DropRegion(
+        formats: const [Formats.fileUri],
+        onDropOver: (event) {
+          if (event.session.items.any((item) => item.localData != null)) {
+            return DropOperation.none;
+          }
+          return event.session.items.any(
+                (item) => item.canProvide(Formats.fileUri),
+              )
+              ? DropOperation.copy
+              : DropOperation.none;
+        },
+        onDropEnter: (_) => setDragging(true),
+        onDropLeave: (_) => setDragging(false),
+        onDropEnded: (_) => setDragging(false),
+        onPerformDrop: (event) async {
+          setDragging(false);
+          final files = await _readNativeDroppedFiles(event.session);
+          await _handleDroppedFiles(files);
+        },
+        child: child,
+      );
+    }
+
+    return DropTarget(
+      onDragEntered: (_) => setDragging(true),
+      onDragExited: (_) => setDragging(false),
+      onDragDone: (details) {
+        setDragging(false);
+        _handleDroppedFiles(details.files);
+      },
+      child: child,
+    );
+  }
+
+  Future<List<XFile>> _readNativeDroppedFiles(DropSession session) async {
+    final reads = <Future<Uri?>>[];
+    for (final item in session.items) {
+      final reader = item.dataReader;
+      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
+      final completer = Completer<Uri?>();
+      final progress = reader.getValue<Uri>(
+        Formats.fileUri,
+        (uri) {
+          if (!completer.isCompleted) completer.complete(uri);
+        },
+        onError: (_) {
+          if (!completer.isCompleted) completer.complete(null);
+        },
+      );
+      if (progress != null || completer.isCompleted) {
+        reads.add(completer.future);
+      }
+    }
+
+    final uris = await Future.wait(reads);
+    return [
+      for (final uri in uris)
+        if (uri != null && uri.isScheme('file'))
+          XFile(uri.toFilePath(windows: Platform.isWindows)),
+    ];
   }
 
   void _showNotConnectedMessage() {
