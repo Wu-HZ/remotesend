@@ -379,7 +379,9 @@ void ClipboardSyncBridge::ShowClipboardNotification(const std::string& device_na
   // The custom popup is the single notification surface. Avoid a second
   // shell balloon whose lifetime is controlled by Windows and may be reset.
   if (newNotification) {
-    FLASHWINFO flash{sizeof(FLASHWINFO), window_, FLASHW_TRAY | FLASHW_TIMERNOFG, 3, 0};
+    // FLASHW_TIMERNOFG would blink until the window gains focus, ignoring
+    // uCount. Use a finite three-flash taskbar hint instead.
+    FLASHWINFO flash{sizeof(FLASHWINFO), window_, FLASHW_TRAY, 3, 0};
     FlashWindowEx(&flash);
   }
 }
