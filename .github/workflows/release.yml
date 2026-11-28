@@ -1,6 +1,7 @@
-name: Build and Release
+name: Verify Release Builds
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'v*'
@@ -29,17 +30,8 @@ jobs:
       - run: flutter gen-l10n
       - run: python generate_icon.py
       - run: flutter build windows --release
-      - run: Copy-Item tools/remotesend_upload.py build/windows/x64/runner/Release/remotesend_upload.py
-
-      - name: Create ZIP
-        run: |
-          cd build/windows/x64/runner/Release
-          7z a -tzip ../../../../../RemoteSend-Windows-${{ github.ref_name }}.zip *
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-release
-          path: RemoteSend-Windows-${{ github.ref_name }}.zip
+      # CI only verifies that tagged source builds. Deliver application packages
+      # separately through RemoteSend; do not publish them on GitHub.
 
   build-android:
     runs-on: ubuntu-latest
@@ -68,32 +60,5 @@ jobs:
       - run: python generate_icon.py
       - run: flutter build apk --release --target-platform android-arm64
 
-      - run: mv build/app/outputs/flutter-apk/app-release.apk RemoteSend-Android-${{ github.ref_name }}.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android-release
-          path: RemoteSend-Android-${{ github.ref_name }}.apk
-
-  release:
-    needs: [build-windows, build-android]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-release
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: android-release
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            RemoteSend-Windows-${{ github.ref_name }}.zip
-            RemoteSend-Android-${{ github.ref_name }}.apk
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+      # Application APKs are delivered through RemoteSend after the local
+      # build succeeds and its upload actually completes.
