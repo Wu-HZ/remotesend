@@ -5,6 +5,7 @@ import '../l10n/app_localizations.dart';
 import '../models/server_config.dart';
 import '../providers/ui_state_provider.dart';
 import '../services/webdav_service.dart';
+import '../utils/native_drop_task.dart';
 import '../utils/remote_file_drag_payload.dart';
 
 /// A vertical server switcher for wide content layouts.
@@ -61,6 +62,7 @@ class ServerListPanel extends ConsumerWidget {
               children: [
                 for (final server in servers)
                   _buildServerItem(
+                    context,
                     colorScheme,
                     server,
                     isCollapsed,
@@ -75,6 +77,7 @@ class ServerListPanel extends ConsumerWidget {
   }
 
   Widget _buildServerItem(
+    BuildContext context,
     ColorScheme colorScheme,
     ServerConfig server,
     bool isCollapsed,
@@ -163,7 +166,19 @@ class ServerListPanel extends ConsumerWidget {
         onPerformDrop: (event) async {
           final files = filesFor(event.session);
           if (!isActive && files != null && files.isNotEmpty) {
-            await onFileDropped!(server, files.first);
+            runAfterNativeDrop(
+              () => onFileDropped!(server, files.first),
+              onError: (error, _) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(l10n.error(error.toString())),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              },
+            );
           }
         },
         child: item,

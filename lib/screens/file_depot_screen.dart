@@ -26,6 +26,7 @@ import '../services/android_apk_installer_service.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
+import '../utils/native_drop_task.dart';
 import '../utils/remote_file_drag_payload.dart';
 import '../widgets/file_swipe_selector.dart';
 import '../widgets/server_list_panel.dart';
@@ -1419,7 +1420,24 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             },
       onPerformDrop: (event) async {
         final files = filesFor(event.session);
-        if (files != null && canAccept(files)) await onAccept(files);
+        if (files != null && canAccept(files)) {
+          runAfterNativeDrop(
+            () => onAccept(files),
+            onError: (error, _) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      AppLocalizations.of(context)?.error(error.toString()) ??
+                          error.toString(),
+                    ),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            },
+          );
+        }
       },
       child: child,
     );

@@ -468,8 +468,10 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
         onDropEnded: (_) => setDragging(false),
         onPerformDrop: (event) async {
           setDragging(false);
-          final files = await _readNativeDroppedFiles(event.session);
-          await _handleDroppedFiles(files);
+          // Request the file URIs while the native drop session is alive, but
+          // do not wait for reading or uploading in the OLE drop callback.
+          final pendingFiles = _readNativeDroppedFiles(event.session);
+          unawaited(_finishNativeDrop(pendingFiles));
         },
         child: child,
       );
@@ -484,6 +486,22 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
       },
       child: child,
     );
+  }
+
+  Future<void> _finishNativeDrop(Future<List<XFile>> pendingFiles) async {
+    try {
+      final files = await pendingFiles;
+      if (mounted) await _handleDroppedFiles(files);
+    } catch (error) {
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n?.error(error.toString()) ?? 'Error: $error'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   Future<List<XFile>> _readNativeDroppedFiles(DropSession session) async {
