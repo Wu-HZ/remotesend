@@ -159,6 +159,8 @@
   "file": "File",
   "download": "Download",
   "shareFiles": "Share",
+  "shareFilesPrepareFailed": "Could not prepare {name} for sharing. No files were shared.",
+  "@shareFilesPrepareFailed": {"placeholders": {"name": {"type": "String"}}},
   "downloadFolder": "Download Folder",
   "uploadToServer": "Upload to Server",
   "selectTargetServer": "Select target server",

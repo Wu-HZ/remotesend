@@ -173,6 +173,20 @@ void main() {
     expect(find.byTooltip('分享'), findsOneWidget);
   });
 
+  testWidgets('Android never offers a partial share with selected folders', (
+    tester,
+  ) async {
+    await show(tester, platform: TargetPlatform.android);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('folder'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('分享'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('file-actions-folder')));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsNothing);
+  });
+
   testWidgets(
     'a normal tap previews text but taps in selection mode never open it',
     (tester) async {

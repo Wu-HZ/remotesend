@@ -366,6 +366,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shareFiles => '分享';
 
   @override
+  String shareFilesPrepareFailed(String name) {
+    return '无法准备“$name”以供分享，本次未分享任何文件。';
+  }
+
+  @override
   String get downloadFolder => '下载文件夹';
 
   @override

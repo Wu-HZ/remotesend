@@ -28,6 +28,7 @@ import '../services/webdav_service.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/native_drop_task.dart';
 import '../utils/remote_file_drag_payload.dart';
+import '../utils/share_file_paths.dart';
 import '../widgets/file_swipe_selector.dart';
 import '../widgets/server_list_panel.dart';
 import '../widgets/storage_usage_widget.dart';
@@ -298,10 +299,14 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             servers.length > 1 && constraints.maxWidth >= 650;
         final supportsFileSharing =
             Theme.of(context).platform == TargetPlatform.android;
-        final selectedShareableFiles = supportsFileSharing
-            ? fileListState.files
-                  .where((file) => _isFileSelected(file) && !file.isDirectory)
-                  .toList()
+        final selectedFiles = fileListState.files
+            .where(_isFileSelected)
+            .toList();
+        final selectedShareableFiles =
+            supportsFileSharing &&
+                selectedFiles.isNotEmpty &&
+                selectedFiles.every((file) => !file.isDirectory)
+            ? selectedFiles
             : const <RemoteFile>[];
 
         return Scaffold(
@@ -1599,13 +1604,12 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final hasOtherServer = ref
         .read(enabledServersProvider)
         .any((server) => server.id != activeServerId);
-    final hasShareableFile = _itemsForMove(
-      file,
-    ).any((item) => !item.isDirectory);
+    final canShareFiles =
+        !file.isDirectory &&
+        _itemsForMove(file).every((item) => !item.isDirectory);
 
     return [
-      if (Theme.of(context).platform == TargetPlatform.android &&
-          hasShareableFile)
+      if (Theme.of(context).platform == TargetPlatform.android && canShareFiles)
         PopupMenuItem(
           value: 'share',
           child: Row(
@@ -1825,8 +1829,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     AppLocalizations l10n,
     List<RemoteFile> remoteFiles,
   ) async {
-    final files = remoteFiles.where((file) => !file.isDirectory).toList();
-    if (files.isEmpty) return;
+    if (remoteFiles.isEmpty || remoteFiles.any((file) => file.isDirectory)) {
+      return;
+    }
     final server = ref.read(activeFilesServerProvider);
     if (server == null) return;
 
@@ -1834,28 +1839,30 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
     final currentPath = ref.read(fileListProvider).currentPath;
     try {
-      final localPaths = <String>[];
-      for (final file in files) {
-        final localPath = await _ensureLocalCopy(
+      final prepared = await prepareShareFilePaths(
+        remoteFiles,
+        (file) => _ensureLocalCopy(
           l10n,
           file,
           server: server,
           configuredDirectory: configuredDirectory,
           currentPath: currentPath,
           showDownloadNotification: false,
-        );
-        if (localPath != null) localPaths.add(localPath);
-      }
+        ),
+      );
       if (!mounted) return;
-      if (localPaths.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(l10n.downloadFailed)));
+      if (prepared.failedFile case final failed?) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.shareFilesPrepareFailed(failed.name)),
+            backgroundColor: Colors.red,
+          ),
+        );
         return;
       }
       await SharePlus.instance.share(
         ShareParams(
-          files: localPaths.map((path) => XFile(path)).toList(),
+          files: prepared.paths.map((path) => XFile(path)).toList(),
           title: l10n.shareFiles,
         ),
       );

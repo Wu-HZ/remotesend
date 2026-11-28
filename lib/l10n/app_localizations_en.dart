@@ -391,6 +391,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shareFiles => 'Share';
 
   @override
+  String shareFilesPrepareFailed(String name) {
+    return 'Could not prepare $name for sharing. No files were shared.';
+  }
+
+  @override
   String get downloadFolder => 'Download Folder';
 
   @override

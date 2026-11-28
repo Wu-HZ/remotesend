@@ -118,6 +118,8 @@
   "file": "文件",
   "download": "下载",
   "shareFiles": "分享",
+  "shareFilesPrepareFailed": "无法准备“{name}”以供分享，本次未分享任何文件。",
+  "@shareFilesPrepareFailed": {"placeholders": {"name": {"type": "String"}}},
   "downloadFolder": "下载文件夹",
   "uploadToServer": "上传到服务器",
   "selectTargetServer": "选择目标服务器",

@@ -762,6 +762,12 @@ abstract class AppLocalizations {
   /// **'Share'**
   String get shareFiles;
 
+  /// No description provided for @shareFilesPrepareFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not prepare {name} for sharing. No files were shared.'**
+  String shareFilesPrepareFailed(String name);
+
   /// No description provided for @downloadFolder.
   ///
   /// In en, this message translates to:
