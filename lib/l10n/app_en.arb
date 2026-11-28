@@ -158,6 +158,7 @@
   "folder": "Folder",
   "file": "File",
   "download": "Download",
+  "fileDropIncomplete": "Some dropped files could not be read. No files were uploaded.",
   "shareFiles": "Share",
   "shareFilesPrepareFailed": "Could not prepare {name} for sharing. No files were shared.",
   "@shareFilesPrepareFailed": {"placeholders": {"name": {"type": "String"}}},

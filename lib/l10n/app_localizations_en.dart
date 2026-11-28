@@ -388,6 +388,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get download => 'Download';
 
   @override
+  String get fileDropIncomplete =>
+      'Some dropped files could not be read. No files were uploaded.';
+
+  @override
   String get shareFiles => 'Share';
 
   @override

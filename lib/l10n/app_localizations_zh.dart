@@ -363,6 +363,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get download => '下载';
 
   @override
+  String get fileDropIncomplete => '部分拖入的文件无法读取，本次没有上传任何文件。';
+
+  @override
   String get shareFiles => '分享';
 
   @override

@@ -756,6 +756,12 @@ abstract class AppLocalizations {
   /// **'Download'**
   String get download;
 
+  /// No description provided for @fileDropIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Some dropped files could not be read. No files were uploaded.'**
+  String get fileDropIncomplete;
+
   /// No description provided for @shareFiles.
   ///
   /// In en, this message translates to:

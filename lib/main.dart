@@ -9,6 +9,8 @@ import 'package:window_manager/window_manager.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:share_handler/share_handler.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
+import 'utils/external_drop_upload_path.dart';
+import 'utils/native_drop_file_reader.dart';
 import 'l10n/app_localizations.dart';
 import 'providers/app_visibility_provider.dart';
 import 'providers/clipboard_sync_provider.dart';
@@ -470,8 +472,8 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
           setDragging(false);
           // Request the file URIs while the native drop session is alive, but
           // do not wait for reading or uploading in the OLE drop callback.
-          final pendingFiles = _readNativeDroppedFiles(event.session);
-          unawaited(_finishNativeDrop(pendingFiles));
+          final pendingFiles = readNativeDroppedFiles(event.session);
+          unawaited(_finishNativeDrop(pendingFiles, _externalDropBasePath));
         },
         child: child,
       );
@@ -482,16 +484,41 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
       onDragExited: (_) => setDragging(false),
       onDragDone: (details) {
         setDragging(false);
-        _handleDroppedFiles(details.files);
+        _handleDroppedFiles(
+          details.files,
+          remoteBasePath: _externalDropBasePath,
+        );
       },
       child: child,
     );
   }
 
-  Future<void> _finishNativeDrop(Future<List<XFile>> pendingFiles) async {
+  String get _externalDropBasePath {
+    final filesTabActive = ref.read(selectedTabProvider) == 1;
+    return externalDropUploadBasePath(
+      filesTabActive: filesTabActive,
+      currentPath: filesTabActive ? ref.read(fileListProvider).currentPath : '',
+    );
+  }
+
+  Future<void> _finishNativeDrop(
+    Future<List<XFile>> pendingFiles,
+    String remoteBasePath,
+  ) async {
     try {
       final files = await pendingFiles;
-      if (mounted) await _handleDroppedFiles(files);
+      await validateNativeDroppedFiles(files);
+      if (mounted) {
+        await _handleDroppedFiles(files, remoteBasePath: remoteBasePath);
+      }
+    } on IncompleteNativeFileDrop {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.fileDropIncomplete),
+          backgroundColor: Colors.red,
+        ),
+      );
     } catch (error) {
       if (!mounted) return;
       final l10n = AppLocalizations.of(context);
@@ -502,34 +529,6 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
         ),
       );
     }
-  }
-
-  Future<List<XFile>> _readNativeDroppedFiles(DropSession session) async {
-    final reads = <Future<Uri?>>[];
-    for (final item in session.items) {
-      final reader = item.dataReader;
-      if (reader == null || !reader.canProvide(Formats.fileUri)) continue;
-      final completer = Completer<Uri?>();
-      final progress = reader.getValue<Uri>(
-        Formats.fileUri,
-        (uri) {
-          if (!completer.isCompleted) completer.complete(uri);
-        },
-        onError: (_) {
-          if (!completer.isCompleted) completer.complete(null);
-        },
-      );
-      if (progress != null || completer.isCompleted) {
-        reads.add(completer.future);
-      }
-    }
-
-    final uris = await Future.wait(reads);
-    return [
-      for (final uri in uris)
-        if (uri != null && uri.isScheme('file'))
-          XFile(uri.toFilePath(windows: Platform.isWindows)),
-    ];
   }
 
   void _showNotConnectedMessage() {
@@ -552,7 +551,10 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     });
   }
 
-  Future<void> _handleDroppedFiles(List<XFile> xFiles) async {
+  Future<void> _handleDroppedFiles(
+    List<XFile> xFiles, {
+    required String remoteBasePath,
+  }) async {
     if (xFiles.isEmpty) return;
 
     final config = ref.read(configProvider).valueOrNull;
@@ -585,12 +587,16 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
       int addedCount = 0;
 
       if (filePaths.isNotEmpty) {
-        await ref.read(uploadQueueProvider.notifier).addFiles(filePaths);
+        await ref
+            .read(uploadQueueProvider.notifier)
+            .addFiles(filePaths, remoteBasePath: remoteBasePath);
         addedCount += filePaths.length;
       }
 
       for (final folderPath in folderPaths) {
-        await ref.read(uploadQueueProvider.notifier).addFolder(folderPath);
+        await ref
+            .read(uploadQueueProvider.notifier)
+            .addFolder(folderPath, remoteParentPath: remoteBasePath);
         addedCount++;
       }
 
