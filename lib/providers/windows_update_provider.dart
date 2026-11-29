@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -113,29 +114,49 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
     try {
       final root = await _service.cacheDirectory();
       final status = File(p.join(root.path, 'update-status.json'));
-      if (!await status.exists()) return;
+      if (await status.exists() && !await _readInstallStatus(status, version)) {
+        // The new (or rolled-back) process can start before the helper's
+        // four-second health check finishes. Keep polling transient results;
+        // never delete them before the helper has written the final status.
+        unawaited(_waitForInstallResult(status, version));
+      }
+    } catch (_) {
+      // A missing or unreadable result must not block the application.
+    }
+  }
+
+  Future<bool> _readInstallStatus(File status, String installedVersion) async {
+    try {
+      if (!await status.exists()) return false;
       final decoded = jsonDecode(await status.readAsString());
-      if (!mounted || decoded is! Map) return;
+      if (!mounted || decoded is! Map) return false;
       final reported = decoded['version'];
-      if (reported is! String) return;
+      if (reported is! String) return false;
       WindowsUpdateManifest.versionSegments(reported);
       if (decoded['status'] == 'failed') {
         state = state.copyWith(
-          phase: WindowsUpdatePhase.failed,
           installResult: (decoded['message'] ?? '更新安装失败').toString(),
           installFailed: true,
         );
       } else if (decoded['status'] == 'completed' &&
-          WindowsUpdateManifest.compareVersions(reported, version) <= 0) {
-        state = state.copyWith(
-          phase: WindowsUpdatePhase.current,
-          installResult: '上一次更新已完成',
-          installFailed: false,
-        );
+          WindowsUpdateManifest.compareVersions(reported, installedVersion) <=
+              0) {
+        state = state.copyWith(installResult: '上一次更新已完成', installFailed: false);
+      } else {
+        return false;
       }
       await status.delete();
+      return true;
     } catch (_) {
-      // An unreadable result must not block the application.
+      // The helper might be replacing this small JSON file right now.
+      return false;
+    }
+  }
+
+  Future<void> _waitForInstallResult(File status, String version) async {
+    for (var attempt = 0; attempt < 30 && mounted; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted || await _readInstallStatus(status, version)) return;
     }
   }
 
@@ -256,7 +277,8 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
     final download = _ref.read(downloadStateProvider);
     if (upload.isProcessing ||
         upload.pendingCount > 0 ||
-        download.isDownloading) {
+        download.isDownloading ||
+        download.pendingCount > 0) {
       state = state.copyWith(message: '请先完成文件传输，再安装更新');
       return false;
     }

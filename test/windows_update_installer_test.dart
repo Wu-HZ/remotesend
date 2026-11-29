@@ -90,6 +90,26 @@ void main() {
     },
   );
 
+  test('preflights install directory before closing the application', () async {
+    final target = Directory('${root.path}${Platform.pathSeparator}installed');
+    await target.create();
+    const installer = WindowsUpdateInstaller();
+    await installer.ensureWritableInstallDirectory(target.path, 12345);
+    expect(
+      target.listSync().where(
+        (entry) => entry.path.contains('.remotesend-update-write-'),
+      ),
+      isEmpty,
+    );
+    await expectLater(
+      installer.ensureWritableInstallDirectory(
+        '${root.path}${Platform.pathSeparator}missing',
+        12345,
+      ),
+      throwsA(isA<WindowsUpdateException>()),
+    );
+  });
+
   test(
     'does not extract a tampered ZIP even if the ZIP is structurally valid',
     () async {

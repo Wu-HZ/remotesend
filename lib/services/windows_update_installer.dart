@@ -127,6 +127,37 @@ class WindowsUpdateInstaller {
     }
   }
 
+  /// Fail before closing the app if the directory cannot accept new files.
+  /// The helper still handles races or locks on individual program files.
+  Future<void> ensureWritableInstallDirectory(
+    String path,
+    int processId,
+  ) async {
+    final directory = Directory(path);
+    if (!await directory.exists()) {
+      throw const WindowsUpdateException('安装目录不存在，请手动更新');
+    }
+    final probe = File(
+      p.join(
+        path,
+        '.remotesend-update-write-$processId-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    var created = false;
+    try {
+      await probe.create(exclusive: true);
+      created = true;
+    } catch (_) {
+      throw const WindowsUpdateException('安装目录不可写，请手动更新');
+    } finally {
+      if (created) {
+        try {
+          await probe.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
   /// Spawn an updater outside the running app. The caller must then ask the
   /// user to close this app; the helper waits for the process to exit before
   /// touching any DLL or the executable. No user data is in [stage.files].
@@ -150,6 +181,7 @@ class WindowsUpdateInstaller {
         !stage.files.contains('remote_send.exe')) {
       throw const WindowsUpdateException('更新目录无效');
     }
+    await ensureWritableInstallDirectory(installerPath, currentPid);
     await Process.start('powershell.exe', [
       '-NoProfile',
       '-NonInteractive',

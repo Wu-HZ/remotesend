@@ -161,6 +161,28 @@ void main() {
     expect(state.installFailed, isTrue);
   });
 
+  test(
+    'transient helper status becomes visible when rollback finishes',
+    () async {
+      final status = File(
+        '${root.path}${Platform.pathSeparator}update-status.json',
+      );
+      await status.writeAsString('{"status":"installing","version":"1.2.0.7"}');
+      final notifier = container.read(windowsUpdateProvider.notifier);
+      await notifier.check(manual: true);
+      expect(container.read(windowsUpdateProvider).installResult, isEmpty);
+      await status.writeAsString(
+        '{"status":"failed","version":"1.2.0.7","message":"copy failed; rollback completed"}',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      expect(
+        container.read(windowsUpdateProvider).installResult,
+        contains('rollback completed'),
+      );
+      expect(await status.exists(), isFalse);
+    },
+  );
+
   test('manifest source survives config JSON roundtrip and copying', () {
     final config = AppConfig(
       windowsUpdateManifestUrl:
