@@ -838,5 +838,22 @@
   "searchFiles": "Search files",
   "clearSearch": "Clear search",
   "closeSearch": "Close search",
-  "noSearchResults": "No matching files found"
+  "noSearchResults": "No matching files found",
+  "windowsUpdateTitle": "Windows updates",
+  "windowsUpdateCurrent": "Current version: {version}",
+  "@windowsUpdateCurrent": {"placeholders": {"version": {"type": "String"}}},
+  "windowsUpdateSource": "Update source: {host}",
+  "@windowsUpdateSource": {"placeholders": {"host": {"type": "String"}}},
+  "windowsUpdateLastChecked": "Last checked: {time}",
+  "@windowsUpdateLastChecked": {"placeholders": {"time": {"type": "String"}}},
+  "windowsUpdateEditSource": "Change update source",
+  "windowsUpdateSourceHint": "Leave blank for MeshCentral (Tailscale, then LAN)",
+  "windowsUpdateInvalidSource": "Enter an HTTPS URL ending in /updates/remotesend/app-update.json, without credentials or query parameters.",
+  "windowsUpdateResetSource": "Use default",
+  "windowsUpdateNotes": "What's new: {notes}",
+  "@windowsUpdateNotes": {"placeholders": {"notes": {"type": "String"}}},
+  "windowsUpdateCheck": "Check for updates",
+  "windowsUpdateDownload": "Download update",
+  "windowsUpdateInstall": "Install and restart",
+  "windowsUpdateInstallConfirm": "RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?"
 }

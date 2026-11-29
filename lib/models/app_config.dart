@@ -69,7 +69,8 @@ class AppConfig {
   // Version 13 adds the optional Gotify real-time text endpoint.
   // Version 14 adds the desktop loopback upload API opt-in and token.
   // Version 15 remembers the Android app selected to open download folders.
-  static const int currentVersion = 15;
+  // Version 16 adds the optional Windows update manifest URL override.
+  static const int currentVersion = 16;
 
   static const String startPageText = 'text';
   static const String startPageFiles = 'files';
@@ -83,6 +84,9 @@ class AppConfig {
   final String? activeFilesServerId; // Server for File Depot
   final bool portableMode;
   final String downloadLocation;
+
+  /// Empty uses the built-in signed MeshCentral update feed on Windows.
+  final String windowsUpdateManifestUrl;
 
   /// Empty uses the Android system resolver; otherwise a flattened Activity component.
   final String androidFolderOpenerComponent;
@@ -109,6 +113,7 @@ class AppConfig {
     this.activeFilesServerId,
     this.portableMode = false,
     this.downloadLocation = '',
+    this.windowsUpdateManifestUrl = '',
     this.androidFolderOpenerComponent = '',
     this.androidFolderOpenerLabel = '',
     String? localName,
@@ -209,6 +214,7 @@ class AppConfig {
     String? activeFilesServerId,
     bool? portableMode,
     String? downloadLocation,
+    String? windowsUpdateManifestUrl,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -231,6 +237,8 @@ class AppConfig {
       activeFilesServerId: activeFilesServerId ?? this.activeFilesServerId,
       portableMode: portableMode ?? this.portableMode,
       downloadLocation: downloadLocation ?? this.downloadLocation,
+      windowsUpdateManifestUrl:
+          windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -258,6 +266,7 @@ class AppConfig {
     List<ServerConfig>? servers,
     bool? portableMode,
     String? downloadLocation,
+    String? windowsUpdateManifestUrl,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -282,6 +291,8 @@ class AppConfig {
       activeFilesServerId: clearFiles ? null : activeFilesServerId,
       portableMode: portableMode ?? this.portableMode,
       downloadLocation: downloadLocation ?? this.downloadLocation,
+      windowsUpdateManifestUrl:
+          windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -312,6 +323,7 @@ class AppConfig {
       'activeFilesServerId': activeFilesServerId,
       'portableMode': portableMode,
       'downloadLocation': downloadLocation,
+      'windowsUpdateManifestUrl': windowsUpdateManifestUrl,
       'androidFolderOpenerComponent': androidFolderOpenerComponent,
       'androidFolderOpenerLabel': androidFolderOpenerLabel,
       'localName': localName,
@@ -358,6 +370,8 @@ class AppConfig {
       activeFilesServerId: json['activeFilesServerId'] as String?,
       portableMode: json['portableMode'] as bool? ?? false,
       downloadLocation: json['downloadLocation'] as String? ?? '',
+      windowsUpdateManifestUrl:
+          json['windowsUpdateManifestUrl'] as String? ?? '',
       androidFolderOpenerComponent:
           json['androidFolderOpenerComponent'] as String? ?? '',
       androidFolderOpenerLabel:
@@ -477,6 +491,7 @@ class AppConfig {
         other.activeFilesServerId != activeFilesServerId ||
         other.portableMode != portableMode ||
         other.downloadLocation != downloadLocation ||
+        other.windowsUpdateManifestUrl != windowsUpdateManifestUrl ||
         other.androidFolderOpenerComponent != androidFolderOpenerComponent ||
         other.androidFolderOpenerLabel != androidFolderOpenerLabel ||
         other.localName != localName ||
@@ -502,13 +517,14 @@ class AppConfig {
 
   @override
   int get hashCode {
-    return Object.hash(
+    return Object.hashAll([
       version,
       Object.hashAll(servers),
       activeTextServerId,
       activeFilesServerId,
       portableMode,
       downloadLocation,
+      windowsUpdateManifestUrl,
       androidFolderOpenerComponent,
       androidFolderOpenerLabel,
       localName,
@@ -523,7 +539,7 @@ class AppConfig {
       autoClearTransferHistory,
       localUploadApiEnabled,
       localUploadApiToken,
-    );
+    ]);
   }
 
   @override

@@ -1,0 +1,289 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../services/windows_update_installer.dart';
+import '../services/windows_update_manifest.dart';
+import '../services/windows_update_service.dart';
+import 'config_provider.dart';
+import 'download_state_provider.dart';
+import 'upload_queue_provider.dart';
+
+enum WindowsUpdatePhase {
+  idle,
+  checking,
+  current,
+  available,
+  downloading,
+  ready,
+  installing,
+  failed,
+}
+
+class WindowsUpdateState {
+  const WindowsUpdateState({
+    this.phase = WindowsUpdatePhase.idle,
+    this.currentVersion = '',
+    this.manifest,
+    this.lastChecked,
+    this.progress = 0,
+    this.message = '',
+    this.installResult = '',
+    this.installFailed = false,
+  });
+
+  final WindowsUpdatePhase phase;
+  final String currentVersion;
+  final WindowsUpdateManifest? manifest;
+  final DateTime? lastChecked;
+  final double progress;
+  final String message;
+  final String installResult;
+  final bool installFailed;
+
+  WindowsUpdateState copyWith({
+    WindowsUpdatePhase? phase,
+    String? currentVersion,
+    WindowsUpdateManifest? manifest,
+    DateTime? lastChecked,
+    double? progress,
+    String? message,
+    String? installResult,
+    bool? installFailed,
+  }) => WindowsUpdateState(
+    phase: phase ?? this.phase,
+    currentVersion: currentVersion ?? this.currentVersion,
+    manifest: manifest ?? this.manifest,
+    lastChecked: lastChecked ?? this.lastChecked,
+    progress: progress ?? this.progress,
+    message: message ?? this.message,
+    installResult: installResult ?? this.installResult,
+    installFailed: installFailed ?? this.installFailed,
+  );
+}
+
+final windowsUpdateServiceProvider = Provider<WindowsUpdateService>(
+  (ref) => WindowsUpdateService(),
+);
+final windowsUpdateInstallerProvider = Provider<WindowsUpdateInstaller>(
+  (ref) => const WindowsUpdateInstaller(),
+);
+
+final windowsUpdateProvider =
+    StateNotifierProvider<WindowsUpdateNotifier, WindowsUpdateState>((ref) {
+      return WindowsUpdateNotifier(
+        ref,
+        ref.read(windowsUpdateServiceProvider),
+        ref.read(windowsUpdateInstallerProvider),
+      );
+    });
+
+class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
+  WindowsUpdateNotifier(this._ref, this._service, this._installer)
+    : super(const WindowsUpdateState());
+
+  static const _lastCheckKey = 'windows_update_last_checked';
+  final Ref _ref;
+  final WindowsUpdateService _service;
+  final WindowsUpdateInstaller _installer;
+  WindowsUpdateStage? _stage;
+  Future<void>? _initializing;
+  DateTime? _lastAttempt;
+
+  Future<void> initialize() => _initializing ??= _load();
+
+  Future<void> _load() async {
+    final info = await PackageInfo.fromPlatform();
+    final version = WindowsUpdateManifest.currentVersion(
+      info.version,
+      info.buildNumber,
+    );
+    DateTime? lastChecked;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      lastChecked = DateTime.tryParse(prefs.getString(_lastCheckKey) ?? '');
+    } catch (_) {}
+    if (!mounted) return;
+    state = state.copyWith(currentVersion: version, lastChecked: lastChecked);
+    try {
+      final root = await _service.cacheDirectory();
+      final status = File(p.join(root.path, 'update-status.json'));
+      if (!await status.exists()) return;
+      final decoded = jsonDecode(await status.readAsString());
+      if (!mounted || decoded is! Map) return;
+      final reported = decoded['version'];
+      if (reported is! String) return;
+      WindowsUpdateManifest.versionSegments(reported);
+      if (decoded['status'] == 'failed') {
+        state = state.copyWith(
+          phase: WindowsUpdatePhase.failed,
+          installResult: (decoded['message'] ?? '更新安装失败').toString(),
+          installFailed: true,
+        );
+      } else if (decoded['status'] == 'completed' &&
+          WindowsUpdateManifest.compareVersions(reported, version) <= 0) {
+        state = state.copyWith(
+          phase: WindowsUpdatePhase.current,
+          installResult: '上一次更新已完成',
+          installFailed: false,
+        );
+      }
+      await status.delete();
+    } catch (_) {
+      // An unreadable result must not block the application.
+    }
+  }
+
+  Future<void> check({bool manual = false}) async {
+    if (state.phase == WindowsUpdatePhase.checking ||
+        state.phase == WindowsUpdatePhase.downloading ||
+        state.phase == WindowsUpdatePhase.installing) {
+      return;
+    }
+    if (!manual && state.phase == WindowsUpdatePhase.ready) return;
+    if (!manual &&
+        _lastAttempt != null &&
+        DateTime.now().difference(_lastAttempt!) <
+            const Duration(seconds: 20)) {
+      return;
+    }
+    _lastAttempt = DateTime.now();
+    try {
+      await initialize();
+      if (!mounted) return;
+      final previous = state;
+      state = state.copyWith(phase: WindowsUpdatePhase.checking, message: '');
+      final source = _ref
+          .read(configProvider)
+          .valueOrNull
+          ?.windowsUpdateManifestUrl;
+      final manifest = await _service.check(manifestUrl: source);
+      if (!mounted) return;
+      final now = DateTime.now();
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastCheckKey, now.toIso8601String());
+      } catch (_) {}
+      if (!mounted) return;
+      final newer =
+          WindowsUpdateManifest.compareVersions(
+            manifest.version,
+            state.currentVersion,
+          ) >
+          0;
+      if (newer &&
+          previous.phase == WindowsUpdatePhase.ready &&
+          previous.manifest?.version == manifest.version &&
+          previous.manifest?.sha256 == manifest.sha256 &&
+          _stage != null &&
+          await _stage!.appDirectory.exists()) {
+        state = previous.copyWith(lastChecked: now);
+        return;
+      }
+      if (_stage != null) {
+        try {
+          await _stage!.directory.delete(recursive: true);
+        } catch (_) {}
+        _stage = null;
+      }
+      state = WindowsUpdateState(
+        phase: newer
+            ? WindowsUpdatePhase.available
+            : WindowsUpdatePhase.current,
+        currentVersion: state.currentVersion,
+        manifest: newer ? manifest : null,
+        lastChecked: now,
+        message: newer ? '发现新版本' : '已是最新版本',
+        installResult: state.installResult,
+        installFailed: state.installFailed,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.failed,
+        message: error is WindowsUpdateException
+            ? error.message
+            : '检查更新失败：${error is FormatException ? error.message : '网络或清单错误'}',
+      );
+    }
+  }
+
+  Future<void> download() async {
+    if (state.phase != WindowsUpdatePhase.available || state.manifest == null) {
+      return;
+    }
+    final manifest = state.manifest!;
+    try {
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.downloading,
+        progress: 0,
+        message: '正在下载更新',
+      );
+      final zip = await _service.download(
+        manifest,
+        onBytes: (bytes) {
+          if (mounted) state = state.copyWith(progress: bytes / manifest.size);
+        },
+      );
+      _stage = await _installer.prepare(zip, manifest);
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.ready,
+        progress: 1,
+        message: '已校验更新包，等待确认安装',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.failed,
+        message: error is WindowsUpdateException ? error.message : '下载或准备更新失败',
+      );
+    }
+  }
+
+  Future<bool> install() async {
+    if (state.phase != WindowsUpdatePhase.ready ||
+        state.manifest == null ||
+        _stage == null) {
+      return false;
+    }
+    final upload = _ref.read(uploadQueueProvider);
+    final download = _ref.read(downloadStateProvider);
+    if (upload.isProcessing ||
+        upload.pendingCount > 0 ||
+        download.isDownloading) {
+      state = state.copyWith(message: '请先完成文件传输，再安装更新');
+      return false;
+    }
+    try {
+      final root = await _service.cacheDirectory();
+      await root.create(recursive: true);
+      await _installer.launch(
+        stage: _stage!,
+        manifest: state.manifest!,
+        installDirectory: p.dirname(Platform.resolvedExecutable),
+        currentPid: pid,
+        statusFile: p.join(root.path, 'update-status.json'),
+      );
+      if (!mounted) return false;
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.installing,
+        message: '程序即将退出并安装更新',
+      );
+      await windowManager.destroy();
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      state = state.copyWith(
+        phase: WindowsUpdatePhase.failed,
+        message: '无法启动更新程序：$error',
+      );
+      return false;
+    }
+  }
+}

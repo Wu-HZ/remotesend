@@ -1680,4 +1680,54 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noSearchResults => 'No matching files found';
+
+  @override
+  String get windowsUpdateTitle => 'Windows updates';
+
+  @override
+  String windowsUpdateCurrent(String version) {
+    return 'Current version: $version';
+  }
+
+  @override
+  String windowsUpdateSource(String host) {
+    return 'Update source: $host';
+  }
+
+  @override
+  String windowsUpdateLastChecked(String time) {
+    return 'Last checked: $time';
+  }
+
+  @override
+  String get windowsUpdateEditSource => 'Change update source';
+
+  @override
+  String get windowsUpdateSourceHint =>
+      'Leave blank for MeshCentral (Tailscale, then LAN)';
+
+  @override
+  String get windowsUpdateInvalidSource =>
+      'Enter an HTTPS URL ending in /updates/remotesend/app-update.json, without credentials or query parameters.';
+
+  @override
+  String get windowsUpdateResetSource => 'Use default';
+
+  @override
+  String windowsUpdateNotes(String notes) {
+    return 'What\'s new: $notes';
+  }
+
+  @override
+  String get windowsUpdateCheck => 'Check for updates';
+
+  @override
+  String get windowsUpdateDownload => 'Download update';
+
+  @override
+  String get windowsUpdateInstall => 'Install and restart';
+
+  @override
+  String get windowsUpdateInstallConfirm =>
+      'RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?';
 }

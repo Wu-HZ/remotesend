@@ -18,6 +18,7 @@ import 'providers/config_provider.dart';
 import 'providers/gotify_coordinator_provider.dart';
 import 'providers/text_send_provider.dart';
 import 'providers/webdav_provider.dart';
+import 'providers/windows_update_provider.dart';
 import 'providers/upload_queue_provider.dart';
 import 'providers/local_upload_api_provider.dart';
 import 'providers/pending_upload_provider.dart';
@@ -85,6 +86,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   bool _autoConnectAttempted = false;
   bool _isDragging = false;
   final List<SharedMedia> _pendingSharedMedia = [];
+  Timer? _windowsUpdateTimer;
 
   @override
   void initState() {
@@ -100,9 +102,23 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     _initShareHandler();
     // Initialize config on app start
     Future.microtask(() {
-      ref.read(configProvider.notifier).initialize();
+      final configLoaded = ref.read(configProvider.notifier).initialize();
       ref.read(cameraCaptureProvider.notifier).initialize();
       ref.read(openedFileProvider.notifier).initialize();
+      if (Platform.isWindows) {
+        unawaited(
+          configLoaded.then((_) {
+            if (mounted) {
+              return ref.read(windowsUpdateProvider.notifier).check();
+            }
+          }),
+        );
+        _windowsUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
+          if (mounted) {
+            unawaited(ref.read(windowsUpdateProvider.notifier).check());
+          }
+        });
+      }
     });
   }
 
@@ -122,7 +138,12 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   }
 
   @override
-  void onWindowFocus() => _setAppForeground(true);
+  void onWindowFocus() {
+    _setAppForeground(true);
+    if (Platform.isWindows && mounted) {
+      unawaited(ref.read(windowsUpdateProvider.notifier).check());
+    }
+  }
 
   @override
   void onWindowBlur() => _setAppForeground(false);
@@ -130,6 +151,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _windowsUpdateTimer?.cancel();
     if (_isDesktop) windowManager.removeListener(this);
     super.dispose();
   }

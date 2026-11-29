@@ -2993,6 +2993,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No matching files found'**
   String get noSearchResults;
+
+  /// No description provided for @windowsUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows updates'**
+  String get windowsUpdateTitle;
+
+  /// No description provided for @windowsUpdateCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Current version: {version}'**
+  String windowsUpdateCurrent(String version);
+
+  /// No description provided for @windowsUpdateSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Update source: {host}'**
+  String windowsUpdateSource(String host);
+
+  /// No description provided for @windowsUpdateLastChecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Last checked: {time}'**
+  String windowsUpdateLastChecked(String time);
+
+  /// No description provided for @windowsUpdateEditSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Change update source'**
+  String get windowsUpdateEditSource;
+
+  /// No description provided for @windowsUpdateSourceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave blank for MeshCentral (Tailscale, then LAN)'**
+  String get windowsUpdateSourceHint;
+
+  /// No description provided for @windowsUpdateInvalidSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS URL ending in /updates/remotesend/app-update.json, without credentials or query parameters.'**
+  String get windowsUpdateInvalidSource;
+
+  /// No description provided for @windowsUpdateResetSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Use default'**
+  String get windowsUpdateResetSource;
+
+  /// No description provided for @windowsUpdateNotes.
+  ///
+  /// In en, this message translates to:
+  /// **'What\'s new: {notes}'**
+  String windowsUpdateNotes(String notes);
+
+  /// No description provided for @windowsUpdateCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get windowsUpdateCheck;
+
+  /// No description provided for @windowsUpdateDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download update'**
+  String get windowsUpdateDownload;
+
+  /// No description provided for @windowsUpdateInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Install and restart'**
+  String get windowsUpdateInstall;
+
+  /// No description provided for @windowsUpdateInstallConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?'**
+  String get windowsUpdateInstallConfirm;
 }
 
 class _AppLocalizationsDelegate

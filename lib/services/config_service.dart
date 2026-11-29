@@ -126,8 +126,10 @@ class ConfigService {
     if (success && _portableConfigFile!.existsSync()) {
       try {
         await _portableConfigFile!.delete();
-      } catch (e) {
-        // Failed to delete portable config, but prefs are saved
+      } catch (_) {
+        // The portable file takes precedence on the next launch. Reporting
+        // success here would falsely claim the data location has changed.
+        return false;
       }
     }
 
@@ -164,7 +166,8 @@ class ConfigService {
     }
 
     // Check for v1 config (legacy keys)
-    final hasV1Config = prefs.containsKey(_prefsKeyServerUrl) ||
+    final hasV1Config =
+        prefs.containsKey(_prefsKeyServerUrl) ||
         prefs.containsKey(_prefsKeyUsername);
     if (hasV1Config) {
       return _migrateFromPrefsV1(prefs);

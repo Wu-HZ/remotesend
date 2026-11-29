@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "appId": "remotesend",
+  "platform": "windows",
+  "version": "1.2.0.6",
+  "url": "remote_send.zip",
+  "sha256": "9a67bde6bce1dbb55c93ba679ea27d74f3a4a6503932ea3a2d0c575d85d479ea",
+  "size": 14059983,
+  "notes": "签名发布测试",
+  "signature": "zCduCauE0AiCL1/rqUFOWcQf5pgaKD3KdrkztUmd4trFJLijSZ/mnHD1l1BTo63raliC5XvPl0/Dgv668Y0dDA=="
+}

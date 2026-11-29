@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,6 +23,8 @@ import '../providers/download_path_provider.dart';
 import '../providers/gotify_coordinator_provider.dart';
 import '../providers/gotify_provider.dart';
 import '../providers/webdav_provider.dart';
+import '../providers/windows_update_provider.dart';
+import '../services/windows_update_service.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/download_path_service.dart';
 import '../services/gotify_service.dart';
@@ -46,6 +49,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _isSaving = false;
   bool _apiSaving = false;
 
+  late final Future<PackageInfo> _packageInfo;
   late final Future<String> _systemDownloadsPath;
   late final Future<String>? _portableDownloadsPath;
 
@@ -55,6 +59,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _packageInfo = PackageInfo.fromPlatform();
     final paths = ref.read(downloadPathServiceProvider);
     _systemDownloadsPath = paths.rootPath('');
     _portableDownloadsPath = _supportsPortableDownloads
@@ -107,6 +112,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 24),
                 ],
 
+                if (Platform.isWindows) ...[
+                  _buildWindowsUpdateSection(l10n),
+                  const SizedBox(height: 24),
+                ],
+
                 // Data Section
                 _buildDataSection(l10n),
                 const SizedBox(height: 24),
@@ -142,11 +152,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Center(
-                  child: Text(
-                    'Version: 1.1.0',
-                    style: Theme.of(context).textTheme.bodySmall,
-                    textAlign: TextAlign.center,
+                FutureBuilder<PackageInfo>(
+                  future: _packageInfo,
+                  builder: (context, snapshot) => Center(
+                    child: Text(
+                      snapshot.hasData
+                          ? 'Version: ${snapshot.data!.version}+${snapshot.data!.buildNumber}'
+                          : 'Version: …',
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ),
                 Center(
@@ -179,6 +194,198 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildWindowsUpdateSection(AppLocalizations l10n) {
+    final update = ref.watch(windowsUpdateProvider);
+    final configured =
+        ref.watch(configProvider).valueOrNull?.windowsUpdateManifestUrl ?? '';
+    final source = configured.isEmpty
+        ? windowsUpdateManifestUrls.first
+        : configured;
+    final busy =
+        update.phase == WindowsUpdatePhase.checking ||
+        update.phase == WindowsUpdatePhase.downloading ||
+        update.phase == WindowsUpdatePhase.installing;
+    return _SettingsSection(
+      title: l10n.windowsUpdateTitle,
+      icon: Icons.system_update,
+      children: [
+        ListTile(
+          title: Text(
+            l10n.windowsUpdateCurrent(
+              update.currentVersion.isEmpty ? '…' : update.currentVersion,
+            ),
+          ),
+          subtitle: Text(l10n.windowsUpdateSource(Uri.parse(source).host)),
+          trailing: IconButton(
+            tooltip: l10n.windowsUpdateEditSource,
+            onPressed: busy
+                ? null
+                : () => _editWindowsUpdateSource(l10n, configured),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+        ),
+        if (update.lastChecked != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              l10n.windowsUpdateLastChecked(
+                update.lastChecked!.toLocal().toString().split('.').first,
+              ),
+            ),
+          ),
+        if (update.installResult.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              update.installResult,
+              style: TextStyle(
+                color: update.installFailed
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+              ),
+            ),
+          ),
+        if (update.message.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              update.message,
+              style: TextStyle(
+                color: update.phase == WindowsUpdatePhase.failed
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+              ),
+            ),
+          ),
+        if (update.manifest != null && update.manifest!.notes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text(l10n.windowsUpdateNotes(update.manifest!.notes)),
+          ),
+        if (update.phase == WindowsUpdatePhase.downloading)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: LinearProgressIndicator(value: update.progress),
+          ),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => ref
+                          .read(windowsUpdateProvider.notifier)
+                          .check(manual: true),
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.windowsUpdateCheck),
+              ),
+              if (update.phase == WindowsUpdatePhase.available)
+                FilledButton.icon(
+                  onPressed: () =>
+                      ref.read(windowsUpdateProvider.notifier).download(),
+                  icon: const Icon(Icons.download),
+                  label: Text(l10n.windowsUpdateDownload),
+                ),
+              if (update.phase == WindowsUpdatePhase.ready)
+                FilledButton.icon(
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: Text(l10n.windowsUpdateInstall),
+                        content: Text(l10n.windowsUpdateInstallConfirm),
+                        actions: [
+                          TextButton(
+                            onPressed: () =>
+                                Navigator.pop(dialogContext, false),
+                            child: Text(l10n.cancel),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(dialogContext, true),
+                            child: Text(l10n.windowsUpdateInstall),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true && mounted) {
+                      await ref.read(windowsUpdateProvider.notifier).install();
+                    }
+                  },
+                  icon: const Icon(Icons.system_update_alt),
+                  label: Text(l10n.windowsUpdateInstall),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _editWindowsUpdateSource(
+    AppLocalizations l10n,
+    String current,
+  ) async {
+    var value = current;
+    String? error;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(l10n.windowsUpdateEditSource),
+          content: TextFormField(
+            initialValue: current,
+            onChanged: (text) => value = text.trim(),
+            decoration: InputDecoration(
+              hintText: l10n.windowsUpdateSourceHint,
+              errorText: error,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, ''),
+              child: Text(l10n.windowsUpdateResetSource),
+            ),
+            FilledButton(
+              onPressed: () {
+                final uri = Uri.tryParse(value);
+                if (value.isNotEmpty &&
+                    (uri == null ||
+                        uri.scheme != 'https' ||
+                        uri.userInfo.isNotEmpty ||
+                        uri.hasQuery ||
+                        uri.hasFragment ||
+                        !uri.path.endsWith(
+                          '/updates/remotesend/app-update.json',
+                        ))) {
+                  setDialogState(() => error = l10n.windowsUpdateInvalidSource);
+                  return;
+                }
+                Navigator.pop(dialogContext, value);
+              },
+              child: Text(l10n.save),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || chosen == null || chosen == current) return;
+    final config = ref.read(configProvider).valueOrNull;
+    if (config == null) return;
+    final saved = await ref
+        .read(configProvider.notifier)
+        .updateConfig(config.copyWith(windowsUpdateManifestUrl: chosen));
+    if (mounted && saved) {
+      await ref.read(windowsUpdateProvider.notifier).check(manual: true);
+    }
   }
 
   // ==================== Connection Section ====================

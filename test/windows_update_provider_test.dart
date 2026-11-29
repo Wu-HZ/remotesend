@@ -1,0 +1,183 @@
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:remote_send/models/app_config.dart';
+import 'package:remote_send/providers/config_provider.dart';
+import 'package:remote_send/providers/windows_update_provider.dart';
+import 'package:remote_send/services/config_service.dart';
+import 'package:remote_send/services/windows_update_installer.dart';
+import 'package:remote_send/services/windows_update_manifest.dart';
+import 'package:remote_send/services/windows_update_service.dart';
+
+class _Config extends ConfigNotifier {
+  _Config() : super(ConfigService()) {
+    state = AsyncData(
+      AppConfig(
+        windowsUpdateManifestUrl:
+            'https://example.org/updates/remotesend/app-update.json',
+      ),
+    );
+  }
+}
+
+class _Service extends WindowsUpdateService {
+  _Service(this.root);
+  final Directory root;
+  String? requested;
+  bool fail = false;
+  int downloads = 0;
+  @override
+  Future<Directory> cacheDirectory() async => root;
+  @override
+  Future<WindowsUpdateManifest> check({String? manifestUrl}) async {
+    requested = manifestUrl;
+    if (fail) throw const WindowsUpdateException('HTTP 404');
+    return WindowsUpdateManifest(
+      version: '1.2.0.7',
+      uri: Uri.parse('https://example.org/updates/remotesend/remote_send.zip'),
+      sha256: 'a' * 64,
+      size: 3,
+      notes: 'fixed',
+    );
+  }
+
+  @override
+  Future<File> download(
+    WindowsUpdateManifest manifest, {
+    void Function(int)? onBytes,
+  }) async {
+    downloads++;
+    onBytes?.call(3);
+    final file = File('${root.path}${Platform.pathSeparator}test.zip');
+    await file.writeAsBytes([1, 2, 3]);
+    return file;
+  }
+}
+
+class _Installer extends WindowsUpdateInstaller {
+  const _Installer(this.root);
+  final Directory root;
+  @override
+  Future<WindowsUpdateStage> prepare(
+    File package,
+    WindowsUpdateManifest manifest, {
+    Directory? tempRoot,
+  }) async {
+    final stage = Directory('${root.path}${Platform.pathSeparator}stage');
+    await Directory(
+      '${stage.path}${Platform.pathSeparator}app',
+    ).create(recursive: true);
+    return WindowsUpdateStage(stage, ['remote_send.exe']);
+  }
+}
+
+void main() {
+  late Directory root;
+  late ProviderContainer container;
+  late _Service service;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: 'RemoteSend',
+      packageName: 'remote_send',
+      version: '1.2.0',
+      buildNumber: '6',
+      buildSignature: '',
+    );
+    root = await Directory.systemTemp.createTemp(
+      'windows-updater-provider-test-',
+    );
+    service = _Service(root);
+    container = ProviderContainer(
+      overrides: [
+        configProvider.overrideWith((ref) => _Config()),
+        windowsUpdateServiceProvider.overrideWithValue(service),
+        windowsUpdateInstallerProvider.overrideWithValue(_Installer(root)),
+      ],
+    );
+  });
+  tearDown(() async {
+    container.dispose();
+    await root.delete(recursive: true);
+  });
+
+  test(
+    'checks override, compares Flutter build code, downloads and stages',
+    () async {
+      final notifier = container.read(windowsUpdateProvider.notifier);
+      await notifier.check(manual: true);
+      expect(
+        service.requested,
+        'https://example.org/updates/remotesend/app-update.json',
+      );
+      var state = container.read(windowsUpdateProvider);
+      expect(state.currentVersion, '1.2.0.6');
+      expect(state.phase, WindowsUpdatePhase.available);
+      expect(state.lastChecked, isNotNull);
+      await notifier.download();
+      state = container.read(windowsUpdateProvider);
+      expect(state.phase, WindowsUpdatePhase.ready);
+      expect(state.progress, 1);
+      expect(service.downloads, 1);
+      await notifier
+          .check(); // focus/background checks must not discard the stage
+      expect(
+        container.read(windowsUpdateProvider).phase,
+        WindowsUpdatePhase.ready,
+      );
+      await notifier.check(manual: true);
+      expect(
+        container.read(windowsUpdateProvider).phase,
+        WindowsUpdatePhase.ready,
+      );
+      expect(service.downloads, 1);
+    },
+  );
+
+  test('check failure is nonfatal and visible', () async {
+    service.fail = true;
+    final notifier = container.read(windowsUpdateProvider.notifier);
+    await notifier.check(manual: true);
+    final state = container.read(windowsUpdateProvider);
+    expect(state.phase, WindowsUpdatePhase.failed);
+    expect(state.message, contains('HTTP 404'));
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('windows_update_last_checked'), isNull);
+  });
+
+  test('failed rollback remains visible after the next check', () async {
+    await File(
+      '${root.path}${Platform.pathSeparator}update-status.json',
+    ).writeAsString(
+      '{"status":"failed","version":"1.2.0.7","message":"rollback failed"}',
+    );
+    await container.read(windowsUpdateProvider.notifier).check(manual: true);
+    final state = container.read(windowsUpdateProvider);
+    expect(state.phase, WindowsUpdatePhase.available);
+    expect(state.installResult, 'rollback failed');
+    expect(state.installFailed, isTrue);
+  });
+
+  test('manifest source survives config JSON roundtrip and copying', () {
+    final config = AppConfig(
+      windowsUpdateManifestUrl:
+          'https://example.org/updates/remotesend/app-update.json',
+    );
+    final decoded = AppConfig.fromJsonString(config.toJsonString());
+    expect(decoded.windowsUpdateManifestUrl, config.windowsUpdateManifestUrl);
+    expect(
+      decoded.copyWith(startPage: 'files').windowsUpdateManifestUrl,
+      config.windowsUpdateManifestUrl,
+    );
+    expect(
+      AppConfig.fromJson({
+        'version': 15,
+        'servers': [],
+      }).windowsUpdateManifestUrl,
+      isEmpty,
+    );
+  });
+}

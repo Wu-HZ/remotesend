@@ -1606,4 +1606,53 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get noSearchResults => '没有找到匹配的文件';
+
+  @override
+  String get windowsUpdateTitle => 'Windows 软件更新';
+
+  @override
+  String windowsUpdateCurrent(String version) {
+    return '当前版本：$version';
+  }
+
+  @override
+  String windowsUpdateSource(String host) {
+    return '更新源：$host';
+  }
+
+  @override
+  String windowsUpdateLastChecked(String time) {
+    return '上次检查：$time';
+  }
+
+  @override
+  String get windowsUpdateEditSource => '修改更新来源';
+
+  @override
+  String get windowsUpdateSourceHint => '留空使用 MeshCentral（先 Tailscale，后局域网）';
+
+  @override
+  String get windowsUpdateInvalidSource =>
+      '请输入以 /updates/remotesend/app-update.json 结尾且无凭据、查询参数的 HTTPS 地址。';
+
+  @override
+  String get windowsUpdateResetSource => '恢复默认';
+
+  @override
+  String windowsUpdateNotes(String notes) {
+    return '更新内容：$notes';
+  }
+
+  @override
+  String get windowsUpdateCheck => '检查更新';
+
+  @override
+  String get windowsUpdateDownload => '下载更新';
+
+  @override
+  String get windowsUpdateInstall => '安装并重启';
+
+  @override
+  String get windowsUpdateInstallConfirm =>
+      'RemoteSend 将退出，替换程序文件后重新启动；配置、窗口状态及 Downloads 不会被覆盖。确定继续吗？';
 }
