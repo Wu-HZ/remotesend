@@ -29,6 +29,7 @@ import '../utils/date_time_utils.dart';
 import '../utils/native_drop_task.dart';
 import '../utils/remote_file_drag_payload.dart';
 import '../utils/share_file_paths.dart';
+import '../utils/windows_drag_paths.dart';
 import '../widgets/file_swipe_selector.dart';
 import '../widgets/server_list_panel.dart';
 import '../widgets/storage_usage_widget.dart';
@@ -118,6 +119,17 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       if (selected.isNotEmpty) return selected;
     }
     return [file];
+  }
+
+  /// Menu actions always operate on the visible selection, even if the menu
+  /// was opened from an unselected row. Rename is the only single-row action.
+  List<RemoteFile> _itemsForMenuAction(RemoteFile file) {
+    final selected = ref
+        .read(fileListProvider)
+        .files
+        .where(_isFileSelected)
+        .toList();
+    return selected.isEmpty ? [file] : selected;
   }
 
   bool _isFileSelected(RemoteFile file) {
@@ -1132,10 +1144,10 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         ? DragItemWidget(
             dragItemProvider: (request) =>
                 _provideWindowsDragItem(l10n, file, request.session),
-            allowedOperations: () => const [
-              DropOperation.copy,
-              DropOperation.move,
-            ],
+            // CF_HDROP points at a cached local file. Never allow an external
+            // target to MOVE that cache entry away; internal folder drops use
+            // the copy effect but still perform the remote move explicitly.
+            allowedOperations: () => const [DropOperation.copy],
             dragBuilder: (context, child) => _buildDragFeedback(l10n, file),
             child: DraggableWidget(
               onDragConfiguration: _expandWindowsDragConfiguration,
@@ -1223,25 +1235,67 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final items = _itemsForMove(file);
     if (items.isEmpty) return null;
 
+    await ref.read(downloadCacheProvider.notifier).ready;
+    if (!mounted) return null;
+    final currentPath = ref.read(fileListProvider).currentPath;
+    final configuredDirectory =
+        ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
     final payload = createRemoteFileDragPayload(items);
-    return _createWindowsRemoteDragItem(
+    final paths = _windowsDragPaths(
       l10n: l10n,
+      files: [items.first],
+      server: server,
+      currentPath: currentPath,
+      configuredDirectory: configuredDirectory,
+    );
+    return _createWindowsRemoteDragItem(
       file: items.first,
       payload: payload,
-      server: server,
-      currentPath: ref.read(fileListProvider).currentPath,
-      configuredDirectory:
-          ref.read(configProvider).valueOrNull?.downloadLocation ?? '',
+      paths: paths,
+      index: 0,
+    );
+  }
+
+  WindowsDragPaths _windowsDragPaths({
+    required AppLocalizations l10n,
+    required List<RemoteFile> files,
+    required ServerConfig server,
+    required String currentPath,
+    required String configuredDirectory,
+  }) {
+    final cache = ref.read(downloadCacheProvider);
+    return WindowsDragPaths(
+      cachedPaths: [
+        for (final file in files)
+          cache.localPathFor(serverId: server.id, file: file),
+      ],
+      ensureLocalCopy: (index) async {
+        final localPath = await _ensureLocalCopy(
+          l10n,
+          files[index],
+          server: server,
+          currentPath: currentPath,
+          configuredDirectory: configuredDirectory,
+          showDownloadNotification: false,
+        );
+        if (localPath == null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(l10n.dragFilePrepareFailed(files[index].name)),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return localPath;
+      },
     );
   }
 
   DragItem _createWindowsRemoteDragItem({
-    required AppLocalizations l10n,
     required RemoteFile file,
     required Object payload,
-    required ServerConfig server,
-    required String currentPath,
-    required String configuredDirectory,
+    required WindowsDragPaths paths,
+    required int index,
   }) {
     final dragItem = DragItem(suggestedName: file.name, localData: payload);
     if (!file.isDirectory) {
@@ -1257,44 +1311,34 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         provider: (sinkProvider, progress) {
           unawaited(
             _writeWindowsVirtualFile(
-              l10n: l10n,
-              file: file,
-              server: server,
-              currentPath: currentPath,
-              configuredDirectory: configuredDirectory,
+              paths: paths,
+              index: index,
               sinkProvider: sinkProvider,
               progress: progress,
             ),
           );
         },
       );
+      addWindowsDragPathFormats(
+        item: dragItem,
+        paths: paths,
+        index: index,
+        includeText: index == 0,
+      );
     }
     return dragItem;
   }
 
   Future<void> _writeWindowsVirtualFile({
-    required AppLocalizations l10n,
-    required RemoteFile file,
-    required ServerConfig server,
-    required String currentPath,
-    required String configuredDirectory,
+    required WindowsDragPaths paths,
+    required int index,
     required VirtualFileEventSinkProvider sinkProvider,
     required WriteProgress progress,
   }) async {
     EventSink? sink;
     var sinkClosed = false;
     try {
-      final localPath = await _ensureLocalCopy(
-        l10n,
-        file,
-        server: server,
-        configuredDirectory: configuredDirectory,
-        currentPath: currentPath,
-      );
-      if (localPath == null) {
-        throw StateError('Unable to prepare the remote file for dragging.');
-      }
-      final localFile = File(localPath);
+      final localFile = File(await paths.ensureAt(index));
       final fileSize = await localFile.length();
       sink = sinkProvider(fileSize: fileSize);
       var sent = 0;
@@ -1336,15 +1380,22 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final currentPath = ref.read(fileListProvider).currentPath;
     final configuredDirectory =
         ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
+    final l10n = AppLocalizations.of(context)!;
+    final paths = _windowsDragPaths(
+      l10n: l10n,
+      files: externalFiles,
+      server: server,
+      currentPath: currentPath,
+      configuredDirectory: configuredDirectory,
+    );
     final dragItems = <DragConfigurationItem>[];
-    for (final file in externalFiles) {
+    for (var index = 0; index < externalFiles.length; index++) {
+      final file = externalFiles[index];
       final item = _createWindowsRemoteDragItem(
-        l10n: AppLocalizations.of(context)!,
         file: file,
         payload: first.item.localData!,
-        server: server,
-        currentPath: currentPath,
-        configuredDirectory: configuredDirectory,
+        paths: paths,
+        index: index,
       );
       dragItems.add(
         DragConfigurationItem(
@@ -1399,7 +1450,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       onDropOver: (event) {
         final files = filesFor(event.session);
         return files != null && canAccept(files)
-            ? DropOperation.move
+            ? DropOperation.copy
             : DropOperation.none;
       },
       onDropEnter: highlightKey == null
@@ -1543,6 +1594,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     if (items.isEmpty) return;
     final source = items.first;
     final sourcePaths = items.map(_remotePathForFile).toList();
+    final sourceParent = ref.read(fileListProvider).currentPath;
+    final sourceServerId = ref.read(activeFilesServerProvider)?.id;
     final directoryPaths = items
         .where((item) => item.isDirectory)
         .map(_remotePathForFile)
@@ -1566,8 +1619,22 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           directoryPaths: directoryPaths,
         );
     if (mounted) {
-      if (success) {
-        _removeSelectedKeys(sourcePaths);
+      var movedCount = 0;
+      final list = ref.read(fileListProvider);
+      if (ref.read(activeFilesServerProvider)?.id == sourceServerId &&
+          list.currentPath == sourceParent) {
+        final remaining = list.files
+            .map(
+              (item) => sourceParent.isEmpty
+                  ? item.name
+                  : '$sourceParent/${item.name}',
+            )
+            .toSet();
+        final moved = sourcePaths
+            .where((path) => !remaining.contains(path))
+            .toList();
+        movedCount = moved.length;
+        if (moved.isNotEmpty) _removeSelectedKeys(moved);
       }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1576,6 +1643,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
                 ? l10n.movedItems(items.length)
                 : success
                 ? l10n.moved(source.name)
+                : movedCount > 0 && items.length > 1
+                ? l10n.movedItemsPartialFailure(
+                    movedCount,
+                    items.length - movedCount,
+                  )
                 : l10n.failedToMoveFile,
           ),
           backgroundColor: success ? Colors.green : Colors.red,
@@ -1604,9 +1676,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final hasOtherServer = ref
         .read(enabledServersProvider)
         .any((server) => server.id != activeServerId);
-    final canShareFiles =
-        !file.isDirectory &&
-        _itemsForMove(file).every((item) => !item.isDirectory);
+    final items = _itemsForMenuAction(file);
+    final canShareFiles = items.every((item) => !item.isDirectory);
 
     return [
       if (Theme.of(context).platform == TargetPlatform.android && canShareFiles)
@@ -1626,7 +1697,13 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           children: [
             const Icon(Icons.download),
             const SizedBox(width: 8),
-            Text(file.isDirectory ? l10n.downloadFolder : l10n.download),
+            Text(
+              items.length > 1
+                  ? l10n.downloadSelectedItems
+                  : items.first.isDirectory
+                  ? l10n.downloadFolder
+                  : l10n.download,
+            ),
           ],
         ),
       ),
@@ -1799,29 +1876,70 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     String action,
     RemoteFile file,
   ) {
+    final items = _itemsForMenuAction(file);
     switch (action) {
       case 'download':
-        if (file.isDirectory) {
-          _downloadFolder(l10n, file);
-        } else {
-          _downloadFile(l10n, file);
-        }
+        _downloadItems(l10n, items);
         break;
       case 'share':
-        _shareFiles(l10n, _itemsForMove(file));
+        _shareFiles(l10n, items);
         break;
       case 'uploadToServer':
-        _prepareItemsForPendingUpload(l10n, file);
+        _prepareItemsForPendingUpload(l10n, items);
         break;
       case 'rename':
         _renameFile(l10n, file);
         break;
       case 'move':
-        _moveToFolder(l10n, file);
+        _moveToFolder(l10n, items);
         break;
       case 'delete':
-        _confirmDelete(l10n, file);
+        _confirmDelete(l10n, items);
         break;
+    }
+  }
+
+  Future<void> _downloadItems(
+    AppLocalizations l10n,
+    List<RemoteFile> items,
+  ) async {
+    final server = ref.read(activeFilesServerProvider);
+    if (server == null || items.isEmpty) return;
+    final currentPath = ref.read(fileListProvider).currentPath;
+    final configuredDirectory =
+        ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
+    for (final item in items) {
+      if (!mounted || ref.read(activeFilesServerProvider)?.id != server.id) {
+        return;
+      }
+      final remoteName = currentPath.isEmpty
+          ? item.name
+          : '$currentPath/${item.name}';
+      if (item.isDirectory) {
+        // Folder downloads use a separate transfer state and cannot start
+        // while any queued file download is still running.
+        while (mounted && ref.read(downloadStateProvider).isDownloading) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        if (!mounted || ref.read(activeFilesServerProvider)?.id != server.id) {
+          return;
+        }
+        await _downloadFolder(
+          l10n,
+          item,
+          sourceServer: server,
+          configuredDirectory: configuredDirectory,
+          sourceRemoteName: remoteName,
+        );
+      } else {
+        await _downloadFile(
+          l10n,
+          item,
+          sourceServer: server,
+          configuredDirectory: configuredDirectory,
+          sourceRemoteName: remoteName,
+        );
+      }
     }
   }
 
@@ -1879,25 +1997,29 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
 
   Future<void> _prepareItemsForPendingUpload(
     AppLocalizations l10n,
-    RemoteFile source,
+    List<RemoteFile> items,
   ) async {
     final sourceServer = ref.read(activeFilesServerProvider);
     if (sourceServer == null) return;
     final root = ref.read(configProvider).valueOrNull?.downloadLocation ?? '';
     final currentPath = ref.read(fileListProvider).currentPath;
     final paths = <String>[];
-    for (final item in _itemsForMove(source)) {
+    for (final item in items) {
       final localPath = await _ensureLocalCopy(
         l10n,
         item,
         server: sourceServer,
         configuredDirectory: root,
         currentPath: currentPath,
+        showDownloadNotification: false,
       );
-      if (localPath != null) paths.add(localPath);
+      if (!mounted) return;
+      if (localPath == null) {
+        _showBatchPreparationFailure(l10n, item);
+        return;
+      }
+      paths.add(localPath);
     }
-    if (!mounted) return;
-
     if (paths.isNotEmpty) {
       ref.read(pendingUploadProvider.notifier).addFiles(paths);
     }
@@ -1920,16 +2042,30 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         server: sourceServer,
         configuredDirectory: root,
         currentPath: currentPath,
+        showDownloadNotification: false,
       );
-      if (localPath != null) paths.add(localPath);
+      if (!mounted) return;
+      if (localPath == null) {
+        _showBatchPreparationFailure(l10n, item);
+        return;
+      }
+      paths.add(localPath);
     }
-    if (!mounted) return;
     if (paths.isEmpty) return;
 
     // Reuse the normal upload queue so the target upload has the same
     // progress display, retry behavior, and completion handling.
     await _switchFilesServer(target);
     await _enqueueLocalPathsForUpload(paths);
+  }
+
+  void _showBatchPreparationFailure(AppLocalizations l10n, RemoteFile file) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(l10n.batchUploadPrepareFailed(file.name)),
+        backgroundColor: Colors.red,
+      ),
+    );
   }
 
   Future<void> _enqueueLocalPathsForUpload(List<String> paths) async {
@@ -1993,9 +2129,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         .localPathFor(serverId: server.id, file: file);
   }
 
-  Future<void> _moveToFolder(AppLocalizations l10n, RemoteFile file) async {
+  Future<void> _moveToFolder(
+    AppLocalizations l10n,
+    List<RemoteFile> items,
+  ) async {
     final fileListState = ref.read(fileListProvider);
-    final items = _itemsForMove(file);
     final excludedPaths = items
         .where((item) => item.isDirectory)
         .map(_remotePathForFile)
@@ -2015,7 +2153,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       return;
     }
 
-    await _moveItemsToFolder(l10n, file, destinationPath);
+    await _moveRemoteFilesToFolder(l10n, items, destinationPath);
   }
 
   Future<void> _createFolder(AppLocalizations l10n) async {
@@ -2590,92 +2728,94 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   }
 
   Future<void> _renameFile(AppLocalizations l10n, RemoteFile file) async {
-    final controller = TextEditingController(text: file.name);
-    try {
-      final newName = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) {
-          String? validationError;
-
-          return StatefulBuilder(
-            builder: (context, setState) {
-              void submit() {
-                final value = controller.text.trim();
-                if (value.isEmpty) {
-                  setState(() => validationError = l10n.renameFileNameRequired);
-                  return;
-                }
-                if (value == '.' ||
-                    value == '..' ||
-                    value.contains('/') ||
-                    value.contains('\\')) {
-                  setState(() => validationError = l10n.renameFileNameInvalid);
-                  return;
-                }
-                Navigator.of(
-                  dialogContext,
-                ).pop(value == file.name ? null : value);
+    var editedName = file.name;
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        String? validationError;
+        return StatefulBuilder(
+          builder: (context, setState) {
+            void submit() {
+              final value = editedName.trim();
+              if (value.isEmpty) {
+                setState(() => validationError = l10n.renameFileNameRequired);
+                return;
               }
+              if (value == '.' ||
+                  value == '..' ||
+                  value.contains('/') ||
+                  value.contains('\\')) {
+                setState(() => validationError = l10n.renameFileNameInvalid);
+                return;
+              }
+              Navigator.of(
+                dialogContext,
+              ).pop(value == file.name ? null : value);
+            }
 
-              return AlertDialog(
-                title: Text(l10n.renameFile),
-                content: TextField(
-                  controller: controller,
-                  autofocus: true,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => submit(),
-                  decoration: InputDecoration(
-                    hintText: l10n.renameFileHint,
-                    errorText: validationError,
-                  ),
+            return AlertDialog(
+              title: Text(l10n.renameFile),
+              content: TextFormField(
+                initialValue: file.name,
+                onChanged: (value) => editedName = value,
+                autofocus: true,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => submit(),
+                decoration: InputDecoration(
+                  hintText: l10n.renameFileHint,
+                  errorText: validationError,
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(l10n.cancel),
-                  ),
-                  FilledButton(onPressed: submit, child: Text(l10n.rename)),
-                ],
-              );
-            },
-          );
-        },
-      );
-
-      if (newName == null) return;
-
-      final fileListState = ref.read(fileListProvider);
-      final remotePath = fileListState.currentPath.isEmpty
-          ? file.name
-          : '${fileListState.currentPath}/${file.name}';
-      final success = await ref
-          .read(fileListProvider.notifier)
-          .renameFile(remotePath, newName, isDirectory: file.isDirectory);
-
-      if (mounted) {
-        if (success) {
-          _removeSelectedKeys([remotePath]);
-        }
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              success ? l10n.renamed(newName) : l10n.failedToRenameFile,
-            ),
-            backgroundColor: success ? Colors.green : Colors.red,
-          ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(l10n.cancel),
+                ),
+                FilledButton(onPressed: submit, child: Text(l10n.rename)),
+              ],
+            );
+          },
         );
-      }
-    } finally {
-      controller.dispose();
+      },
+    );
+    if (newName == null || !mounted) return;
+
+    final fileListState = ref.read(fileListProvider);
+    final remotePath = fileListState.currentPath.isEmpty
+        ? file.name
+        : '${fileListState.currentPath}/${file.name}';
+    final success = await ref
+        .read(fileListProvider.notifier)
+        .renameFile(remotePath, newName, isDirectory: file.isDirectory);
+    if (mounted) {
+      if (success) _removeSelectedKeys([remotePath]);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success ? l10n.renamed(newName) : l10n.failedToRenameFile,
+          ),
+          backgroundColor: success ? Colors.green : Colors.red,
+        ),
+      );
     }
   }
 
-  Future<void> _confirmDelete(AppLocalizations l10n, RemoteFile file) async {
+  Future<void> _confirmDelete(
+    AppLocalizations l10n,
+    List<RemoteFile> items,
+  ) async {
+    if (items.isEmpty) return;
+    final paths = items.map(_remotePathForFile).toList();
+    final serverId = ref.read(activeFilesServerProvider)?.id;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(l10n.deleteFile),
-        content: Text(l10n.deleteFileConfirm(file.name)),
+        title: Text(items.length == 1 ? l10n.deleteFile : l10n.deleteItems),
+        content: Text(
+          items.length == 1
+              ? l10n.deleteFileConfirm(items.first.name)
+              : l10n.deleteItemsConfirm(items.length),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -2689,36 +2829,36 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
         ],
       ),
     );
-
-    if (confirmed == true) {
-      // Get the current path to build the full remote path
-      final fileListState = ref.read(fileListProvider);
-      final remotePath = fileListState.currentPath.isEmpty
-          ? file.name
-          : '${fileListState.currentPath}/${file.name}';
-      final success = await ref
-          .read(fileListProvider.notifier)
-          .deleteFile(remotePath);
-
-      if (mounted) {
-        if (success) {
-          _removeSelectedKeys([remotePath]);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.deleted(file.name)),
-              backgroundColor: Colors.green,
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(l10n.failedToDeleteFile),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
+    if (confirmed != true ||
+        !mounted ||
+        ref.read(activeFilesServerProvider)?.id != serverId) {
+      return;
     }
+
+    final deletedPaths = <String>[];
+    final notifier = ref.read(fileListProvider.notifier);
+    for (final path in paths) {
+      if (!mounted || ref.read(activeFilesServerProvider)?.id != serverId) {
+        break;
+      }
+      if (await notifier.deleteFile(path)) deletedPaths.add(path);
+    }
+    if (!mounted || ref.read(activeFilesServerProvider)?.id != serverId) return;
+    if (deletedPaths.isNotEmpty) _removeSelectedKeys(deletedPaths);
+    final failures = paths.length - deletedPaths.length;
+    final message = failures > 0
+        ? items.length == 1
+              ? l10n.failedToDeleteFile
+              : l10n.deleteItemsPartialFailure(deletedPaths.length, failures)
+        : items.length == 1
+        ? l10n.deleted(items.first.name)
+        : l10n.deletedItems(deletedPaths.length);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: failures == 0 ? Colors.green : Colors.red,
+      ),
+    );
   }
 }
 

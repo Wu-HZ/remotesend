@@ -162,7 +162,12 @@
   "shareFiles": "Share",
   "shareFilesPrepareFailed": "Could not prepare {name} for sharing. No files were shared.",
   "@shareFilesPrepareFailed": {"placeholders": {"name": {"type": "String"}}},
+  "batchUploadPrepareFailed": "Could not prepare {name}. No files were added for upload.",
+  "@batchUploadPrepareFailed": {"placeholders": {"name": {"type": "String"}}},
   "downloadFolder": "Download Folder",
+  "downloadSelectedItems": "Download Selected Items",
+  "dragFilePrepareFailed": "Could not prepare {name} for dragging.",
+  "@dragFilePrepareFailed": {"placeholders": {"name": {"type": "String"}}},
   "uploadToServer": "Upload to Server",
   "selectTargetServer": "Select target server",
   "uploadingToServer": "Uploading {name} to {server}",
@@ -210,6 +215,8 @@
     }
   },
   "movedItems": "Moved {count} items",
+  "movedItemsPartialFailure": "Moved {moved} items; {failed} could not be moved",
+  "@movedItemsPartialFailure": { "placeholders": { "moved": { "type": "int" }, "failed": { "type": "int" } } },
   "@movedItems": {
     "placeholders": {
       "count": {}
@@ -308,6 +315,13 @@
     }
   },
   "failedToDeleteFile": "Failed to delete file",
+  "deleteItems": "Delete Selected Items",
+  "deleteItemsConfirm": "Delete all {count} selected items? This cannot be undone.",
+  "@deleteItemsConfirm": { "placeholders": { "count": { "type": "int" } } },
+  "deletedItems": "Deleted {count} items",
+  "@deletedItems": { "placeholders": { "count": { "type": "int" } } },
+  "deleteItemsPartialFailure": "Deleted {deleted} items; {failed} could not be deleted",
+  "@deleteItemsPartialFailure": { "placeholders": { "deleted": { "type": "int" }, "failed": { "type": "int" } } },
   "renameFile": "Rename File",
   "renameFileHint": "Enter a new name",
   "renameFileNameRequired": "Please enter a name",

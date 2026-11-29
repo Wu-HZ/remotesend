@@ -400,7 +400,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String batchUploadPrepareFailed(String name) {
+    return 'Could not prepare $name. No files were added for upload.';
+  }
+
+  @override
   String get downloadFolder => 'Download Folder';
+
+  @override
+  String get downloadSelectedItems => 'Download Selected Items';
+
+  @override
+  String dragFilePrepareFailed(String name) {
+    return 'Could not prepare $name for dragging.';
+  }
 
   @override
   String get uploadToServer => 'Upload to Server';
@@ -456,6 +469,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String movedItems(Object count) {
     return 'Moved $count items';
+  }
+
+  @override
+  String movedItemsPartialFailure(int moved, int failed) {
+    return 'Moved $moved items; $failed could not be moved';
   }
 
   @override
@@ -581,6 +599,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failedToDeleteFile => 'Failed to delete file';
+
+  @override
+  String get deleteItems => 'Delete Selected Items';
+
+  @override
+  String deleteItemsConfirm(int count) {
+    return 'Delete all $count selected items? This cannot be undone.';
+  }
+
+  @override
+  String deletedItems(int count) {
+    return 'Deleted $count items';
+  }
+
+  @override
+  String deleteItemsPartialFailure(int deleted, int failed) {
+    return 'Deleted $deleted items; $failed could not be deleted';
+  }
 
   @override
   String get renameFile => 'Rename File';

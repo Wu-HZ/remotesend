@@ -120,7 +120,8 @@ class ConnectionNotifier extends StateNotifier<ConnectionStatus> {
         return true;
       }
       final error = result.error;
-      final transient = error is WebDavConnectionException ||
+      final transient =
+          error is WebDavConnectionException ||
           error is WebDavTimeoutException ||
           error is WebDavServerException ||
           error is WebDavUnknownException;
@@ -362,7 +363,8 @@ class FileListNotifier extends StateNotifier<FileListState> {
         return true;
       }
       final error = result.error;
-      final transient = error is WebDavConnectionException ||
+      final transient =
+          error is WebDavConnectionException ||
           error is WebDavTimeoutException ||
           error is WebDavServerException ||
           error is WebDavUnknownException;
@@ -497,7 +499,6 @@ class FileListNotifier extends StateNotifier<FileListState> {
       if (!mounted || generation != _generation) return false;
       if (result.isFailure) {
         success = false;
-        break;
       }
     }
 

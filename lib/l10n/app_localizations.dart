@@ -774,11 +774,29 @@ abstract class AppLocalizations {
   /// **'Could not prepare {name} for sharing. No files were shared.'**
   String shareFilesPrepareFailed(String name);
 
+  /// No description provided for @batchUploadPrepareFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not prepare {name}. No files were added for upload.'**
+  String batchUploadPrepareFailed(String name);
+
   /// No description provided for @downloadFolder.
   ///
   /// In en, this message translates to:
   /// **'Download Folder'**
   String get downloadFolder;
+
+  /// No description provided for @downloadSelectedItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Download Selected Items'**
+  String get downloadSelectedItems;
+
+  /// No description provided for @dragFilePrepareFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not prepare {name} for dragging.'**
+  String dragFilePrepareFailed(String name);
 
   /// No description provided for @uploadToServer.
   ///
@@ -863,6 +881,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Moved {count} items'**
   String movedItems(Object count);
+
+  /// No description provided for @movedItemsPartialFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved {moved} items; {failed} could not be moved'**
+  String movedItemsPartialFailure(int moved, int failed);
 
   /// No description provided for @createFolder.
   ///
@@ -1055,6 +1079,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to delete file'**
   String get failedToDeleteFile;
+
+  /// No description provided for @deleteItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete Selected Items'**
+  String get deleteItems;
+
+  /// No description provided for @deleteItemsConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete all {count} selected items? This cannot be undone.'**
+  String deleteItemsConfirm(int count);
+
+  /// No description provided for @deletedItems.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {count} items'**
+  String deletedItems(int count);
+
+  /// No description provided for @deleteItemsPartialFailure.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {deleted} items; {failed} could not be deleted'**
+  String deleteItemsPartialFailure(int deleted, int failed);
 
   /// No description provided for @renameFile.
   ///

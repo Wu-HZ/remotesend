@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart' show CancelToken;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -14,6 +16,8 @@ import 'package:remote_send/models/server_config.dart';
 import 'package:remote_send/providers/camera_capture_provider.dart';
 import 'package:remote_send/providers/config_provider.dart';
 import 'package:remote_send/providers/download_path_provider.dart';
+import 'package:remote_send/providers/download_state_provider.dart';
+import 'package:remote_send/providers/pending_upload_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
 import 'package:remote_send/screens/file_preview_screen.dart';
@@ -26,6 +30,14 @@ class _Config extends ConfigNotifier {
   _Config(AppConfig config) : super(ConfigService()) {
     state = AsyncData(config);
   }
+
+  void enableServerForTest(ServerConfig server) {
+    state = AsyncData(
+      state.requireValue.copyWith(
+        servers: [...state.requireValue.servers, server],
+      ),
+    );
+  }
 }
 
 class _Connected extends ConnectionNotifier {
@@ -36,7 +48,69 @@ class _Connected extends ConnectionNotifier {
 
 class _Files extends WebDavService {
   final previewPaths = <String>[];
+  final downloadedPaths = <String>[];
+  final deletedPaths = <String>[];
+  final movedPaths = <String>[];
+  final moveAttempts = <String>[];
+  final failedMoves = <String>{};
+  final failedDeletes = <String>{};
+  final failedDownloads = <String>{};
   bool includeNestedFile = false;
+
+  @override
+  Future<WebDavResult<bool>> downloadFile(
+    String remoteName,
+    String localPath, {
+    void Function(int, int)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    downloadedPaths.add(remoteName);
+    if (failedDownloads.contains(remoteName)) {
+      return const WebDavResult.failure(
+        WebDavConfigException(message: 'download failed'),
+      );
+    }
+    await File(localPath).parent.create(recursive: true);
+    await File(localPath).writeAsString('abc');
+    onProgress?.call(3, 3);
+    return const WebDavResult.success(true);
+  }
+
+  @override
+  Future<WebDavResult<int>> downloadFolder(
+    String remoteFolderName,
+    String localFolderPath, {
+    void Function(List<RemoteFileInfo>)? onFilesCollected,
+    void Function(String, int, int, int, int)? onProgress,
+  }) async {
+    downloadedPaths.add(remoteFolderName);
+    await Directory(localFolderPath).create(recursive: true);
+    return const WebDavResult.success(0);
+  }
+
+  @override
+  Future<WebDavResult<bool>> moveFile(
+    String remoteName,
+    String destinationPath, {
+    bool isDirectory = false,
+  }) async {
+    moveAttempts.add(remoteName);
+    if (failedMoves.contains(remoteName)) {
+      return const WebDavResult.failure(
+        WebDavConfigException(message: 'move failed'),
+      );
+    }
+    movedPaths.add(remoteName);
+    return const WebDavResult.success(true);
+  }
+
+  @override
+  Future<WebDavResult<bool>> deleteFile(String remoteName) async {
+    deletedPaths.add(remoteName);
+    return failedDeletes.contains(remoteName)
+        ? const WebDavResult.failure(WebDavConfigException(message: 'denied'))
+        : const WebDavResult.success(true);
+  }
 
   @override
   Future<WebDavResult<Uint8List>> readFilePreview(
@@ -67,13 +141,14 @@ class _Files extends WebDavService {
     }
     return WebDavResult.success([
       for (final name in ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'folder'])
-        RemoteFile(
-          name: name,
-          path: '/RemoteSend/Files/$name',
-          size: 3,
-          modifiedTime: DateTime.utc(2026),
-          isDirectory: name == 'folder',
-        ),
+        if (!movedPaths.contains(name))
+          RemoteFile(
+            name: name,
+            path: '/RemoteSend/Files/$name',
+            size: 3,
+            modifiedTime: DateTime.utc(2026),
+            isDirectory: name == 'folder',
+          ),
     ]);
   }
 }
@@ -81,6 +156,8 @@ class _Files extends WebDavService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late ProviderContainer container;
+  late Directory root;
+  late _Config config;
   late _Files service;
   final server = ServerConfig(
     id: 'files',
@@ -91,15 +168,29 @@ void main() {
     createdAt: DateTime(2026),
   );
 
-  setUp(() {
+  final otherServer = ServerConfig(
+    id: 'other',
+    name: 'Other',
+    serverUrl: 'https://example.invalid/other',
+    username: 'user',
+    password: 'pass',
+    createdAt: DateTime(2026),
+  );
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    root = await Directory.systemTemp.createTemp('file_depot_selection_');
     service = _Files();
+    config = _Config(
+      AppConfig(
+        servers: [server],
+        activeFilesServerId: server.id,
+        downloadLocation: root.path,
+      ),
+    );
     container = ProviderContainer(
       overrides: [
-        configProvider.overrideWith(
-          (ref) => _Config(
-            AppConfig(servers: [server], activeFilesServerId: server.id),
-          ),
-        ),
+        configProvider.overrideWith((ref) => config),
         cameraSupportedProvider.overrideWithValue(false),
         windowsNativeDragAndDropSupportedProvider.overrideWithValue(false),
         webDavFilesServiceProvider.overrideWithValue(service),
@@ -110,7 +201,10 @@ void main() {
       ],
     );
   });
-  tearDown(() => container.dispose());
+  tearDown(() async {
+    container.dispose();
+    await root.delete(recursive: true);
+  });
 
   Future<void> show(
     WidgetTester tester, {
@@ -156,6 +250,28 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> waitForDownloads(
+    WidgetTester tester,
+    int expected, {
+    bool drainTimers = true,
+  }) async {
+    for (var attempt = 0; attempt < 200; attempt++) {
+      if (service.downloadedPaths.length == expected &&
+          !container.read(downloadStateProvider).isDownloading) {
+        break;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    if (drainTimers) {
+      await tester.pump(const Duration(minutes: 5));
+      await tester.pumpAndSettle();
+    }
+  }
+
   testWidgets('Android file menu offers sharing for files', (tester) async {
     await show(tester, platform: TargetPlatform.android);
     await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
@@ -185,6 +301,218 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('file-actions-folder')));
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsNothing);
+  });
+
+  testWidgets(
+    'Windows cached-path drag forbids an external move of local cache',
+    (tester) async {
+      container.dispose();
+      container = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith((ref) => config),
+          cameraSupportedProvider.overrideWithValue(false),
+          windowsNativeDragAndDropSupportedProvider.overrideWithValue(true),
+          webDavFilesServiceProvider.overrideWithValue(service),
+          downloadSourceServiceProvider.overrideWithValue((server) => service),
+          filesConnectionStatusProvider.overrideWith(
+            (ref) => _Connected(service),
+          ),
+        ],
+      );
+      await show(tester, platform: TargetPlatform.windows);
+      final dragWidget = tester.widget<DragItemWidget>(
+        find
+            .ancestor(
+              of: find.text('a.txt'),
+              matching: find.byType(DragItemWidget),
+            )
+            .first,
+      );
+      expect(dragWidget.allowedOperations(), [DropOperation.copy]);
+    },
+  );
+
+  testWidgets('selected file menu downloads every selected file', (
+    tester,
+  ) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '下载所选项目'));
+    await tester.pumpAndSettle();
+    await waitForDownloads(tester, 2);
+    expect(service.downloadedPaths, ['a.txt', 'b.txt']);
+  });
+
+  testWidgets('unselected row menu still acts on the visible selection', (
+    tester,
+  ) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-c.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '下载所选项目'));
+    await tester.pumpAndSettle();
+    await waitForDownloads(tester, 2);
+    expect(service.downloadedPaths, ['a.txt', 'b.txt']);
+  });
+
+  testWidgets('selected file and folder both download from their menu', (
+    tester,
+  ) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-folder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '下载所选项目'));
+    await tester.pumpAndSettle();
+    await waitForDownloads(tester, 2);
+    expect(service.downloadedPaths, ['a.txt', 'folder']);
+  });
+
+  testWidgets('upload to another server stages every selected file', (
+    tester,
+  ) async {
+    config.enableServerForTest(otherServer);
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '上传到服务器'));
+    await tester.pumpAndSettle();
+    for (
+      var attempt = 0;
+      attempt < 200 &&
+          container.read(pendingUploadProvider).filePaths.length != 2;
+      attempt++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(container.read(pendingUploadProvider).filePaths.length, 2);
+    expect(service.downloadedPaths, ['a.txt', 'b.txt']);
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('upload batch aborts instead of staging a partial selection', (
+    tester,
+  ) async {
+    config.enableServerForTest(otherServer);
+    service.failedDownloads.add('b.txt');
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-b.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '上传到服务器'));
+    await tester.pumpAndSettle();
+    await waitForDownloads(tester, 2, drainTimers: false);
+    expect(container.read(pendingUploadProvider).filePaths, isEmpty);
+    await tester.pump();
+    expect(find.textContaining('本次没有添加任何文件上传'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('move menu attempts every selected item even after a failure', (
+    tester,
+  ) async {
+    service.failedMoves.add('b.txt');
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.tap(find.text('c.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '移动到文件夹'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byTooltip('移动到此处'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(service.moveAttempts, ['a.txt', 'b.txt', 'c.txt']);
+    expect(selected(tester, 'b.txt'), isTrue);
+    expect(find.text('a.txt'), findsNothing);
+    expect(find.text('c.txt'), findsNothing);
+    expect(find.text('已移动 2 项，1 项移动失败'), findsOneWidget);
+  });
+
+  testWidgets('delete confirms and deletes all selected items', (tester) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-a.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定删除选中的 2 项吗？此操作无法撤销。'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('删除')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.deletedPaths, ['a.txt', 'b.txt']);
+    expect(find.text('a.txt'), findsNothing);
+    expect(find.text('b.txt'), findsNothing);
+  });
+
+  testWidgets('failed batch delete retains the failed item and its selection', (
+    tester,
+  ) async {
+    service.failedDeletes.add('b.txt');
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-b.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('删除')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.deletedPaths, ['a.txt', 'b.txt']);
+    expect(find.text('a.txt'), findsNothing);
+    expect(selected(tester, 'b.txt'), isTrue);
+    expect(find.text('已删除 1 项，1 项删除失败'), findsOneWidget);
+  });
+
+  testWidgets('rename still targets only the menu item', (tester) async {
+    await show(tester);
+    await swipe(tester, 'a.txt', 110);
+    await tester.tap(find.text('b.txt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('file-actions-b.txt')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '重命名'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'b.txt',
+    );
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+    );
+    await tester.pumpAndSettle();
   });
 
   testWidgets(

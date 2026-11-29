@@ -374,7 +374,20 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String batchUploadPrepareFailed(String name) {
+    return '无法准备“$name”，本次没有添加任何文件上传。';
+  }
+
+  @override
   String get downloadFolder => '下载文件夹';
+
+  @override
+  String get downloadSelectedItems => '下载所选项目';
+
+  @override
+  String dragFilePrepareFailed(String name) {
+    return '无法准备拖出的文件“$name”。';
+  }
 
   @override
   String get uploadToServer => '上传到服务器';
@@ -430,6 +443,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String movedItems(Object count) {
     return '已移动 $count 项';
+  }
+
+  @override
+  String movedItemsPartialFailure(int moved, int failed) {
+    return '已移动 $moved 项，$failed 项移动失败';
   }
 
   @override
@@ -552,6 +570,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get failedToDeleteFile => '删除文件失败';
+
+  @override
+  String get deleteItems => '删除所选项目';
+
+  @override
+  String deleteItemsConfirm(int count) {
+    return '确定删除选中的 $count 项吗？此操作无法撤销。';
+  }
+
+  @override
+  String deletedItems(int count) {
+    return '已删除 $count 项';
+  }
+
+  @override
+  String deleteItemsPartialFailure(int deleted, int failed) {
+    return '已删除 $deleted 项，$failed 项删除失败';
+  }
 
   @override
   String get renameFile => '重命名文件';
