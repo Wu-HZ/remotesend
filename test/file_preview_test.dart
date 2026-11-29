@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderImage;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_send/l10n/app_localizations.dart';
 import 'package:remote_send/screens/file_preview_screen.dart';
@@ -40,6 +42,22 @@ RemoteFile _file(String name, {int? size}) => RemoteFile(
   size: size,
   isDirectory: false,
 );
+
+Future<Uint8List> _solidPng(int width, int height) async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  canvas.drawRect(
+    ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    ui.Paint()..color = const ui.Color(0xff4488cc),
+  );
+  final image = await recorder.endRecording().toImage(width, height);
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    image.dispose();
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -143,7 +161,41 @@ void main() {
     final resized = image.image as ResizeImage;
     expect(resized.width, 2048);
     expect(resized.height, 2048);
+    expect(resized.policy, ResizeImagePolicy.fit);
   });
+
+  for (final (width, height) in [(2400, 800), (800, 2400)]) {
+    testWidgets(
+      'image preview keeps $width x $height aspect ratio after decoding',
+      (tester) async {
+        final bytes = await tester.runAsync(() => _solidPng(width, height));
+        final service = _PreviewService()
+          ..result = WebDavResult.success(bytes!);
+        await show(
+          tester,
+          service,
+          name: 'photo.png',
+          kind: FilePreviewKind.image,
+        );
+        for (var attempt = 0; attempt < 100; attempt++) {
+          final rendered = tester.renderObject<RenderImage>(
+            find.byType(RawImage),
+          );
+          if (rendered.image != null) break;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        final image = tester
+            .renderObject<RenderImage>(find.byType(RawImage))
+            .image!;
+        expect(image.width, lessThanOrEqualTo(2048));
+        expect(image.height, lessThanOrEqualTo(2048));
+        expect(image.width / image.height, closeTo(width / height, 0.015));
+      },
+    );
+  }
 
   testWidgets(
     'download action closes the preview and invokes the normal download',

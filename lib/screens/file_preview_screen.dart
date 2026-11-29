@@ -251,11 +251,14 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
               minScale: 0.5,
               maxScale: 5,
               child: Center(
-                child: Image.memory(
-                  _image!,
+                child: Image(
+                  image: ResizeImage(
+                    MemoryImage(_image!),
+                    width: 2048,
+                    height: 2048,
+                    policy: ResizeImagePolicy.fit,
+                  ),
                   fit: BoxFit.contain,
-                  cacheWidth: 2048,
-                  cacheHeight: 2048,
                   errorBuilder: (_, _, _) =>
                       _errorView(l10n, l10n.filePreviewFailed),
                 ),
