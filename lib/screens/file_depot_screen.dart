@@ -2449,7 +2449,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       AndroidApkInstallResult.permissionDenied =>
         l10n.apkInstallPermissionDenied,
       AndroidApkInstallResult.unavailable => l10n.apkInstallerUnavailable,
-      AndroidApkInstallResult.failed => l10n.apkInstallFailed,
+      AndroidApkInstallResult.failed ||
+      AndroidApkInstallResult.untrusted => l10n.apkInstallFailed,
       AndroidApkInstallResult.started => null,
     };
     if (message != null) {

@@ -20,6 +20,7 @@ import 'providers/gotify_coordinator_provider.dart';
 import 'providers/text_send_provider.dart';
 import 'providers/webdav_provider.dart';
 import 'providers/windows_update_provider.dart';
+import 'providers/android_update_provider.dart';
 import 'providers/upload_queue_provider.dart';
 import 'providers/local_upload_api_provider.dart';
 import 'providers/pending_upload_provider.dart';
@@ -29,7 +30,9 @@ import 'screens/home_screen.dart';
 import 'services/window_service.dart';
 import 'services/clipboard_sync_background.dart';
 import 'services/windows_update_manifest.dart';
+import 'services/android_update_manifest.dart';
 import 'widgets/windows_update_prompt.dart';
+import 'widgets/android_update_prompt.dart';
 
 @pragma('vm:entry-point')
 void clipboardSyncBackgroundMain() {
@@ -89,7 +92,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   bool _autoConnectAttempted = false;
   bool _isDragging = false;
   final List<SharedMedia> _pendingSharedMedia = [];
-  Timer? _windowsUpdateTimer;
+  Timer? _automaticUpdateTimer;
   Timer? _updatePromptTimer;
   final _rootNavigatorKey = GlobalKey<NavigatorState>();
   String? _promptedPackage;
@@ -112,20 +115,32 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
       final configLoaded = ref.read(configProvider.notifier).initialize();
       ref.read(cameraCaptureProvider.notifier).initialize();
       ref.read(openedFileProvider.notifier).initialize();
-      if (Platform.isWindows) {
+      if (Platform.isWindows || Platform.isAndroid) {
         unawaited(
-          configLoaded.then((_) {
-            if (mounted) {
-              return ref.read(windowsUpdateProvider.notifier).check();
+          configLoaded.then((_) async {
+            if (!mounted) return;
+            if (Platform.isWindows) {
+              await ref.read(windowsUpdateProvider.notifier).check();
+            } else {
+              await ref.read(androidUpdateProvider.notifier).check();
             }
           }),
         );
         _updatePromptTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-          _maybeOfferWindowsUpdate();
+          if (Platform.isWindows) {
+            _maybeOfferWindowsUpdate();
+          } else {
+            _maybeOfferAndroidUpdate();
+          }
         });
-        _windowsUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
-          if (mounted) {
+        _automaticUpdateTimer = Timer.periodic(const Duration(minutes: 15), (
+          _,
+        ) {
+          if (!mounted) return;
+          if (Platform.isWindows) {
             unawaited(ref.read(windowsUpdateProvider.notifier).check());
+          } else {
+            unawaited(ref.read(androidUpdateProvider.notifier).check());
           }
         });
       }
@@ -192,6 +207,60 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     }
   }
 
+  void _maybeOfferAndroidUpdate() {
+    if (!mounted ||
+        !Platform.isAndroid ||
+        _updatePromptOpen ||
+        _isDragging ||
+        !ref.read(appForegroundProvider)) {
+      return;
+    }
+    final update = ref.read(androidUpdateProvider);
+    final manifest = update.manifest;
+    if (update.phase != AndroidUpdatePhase.ready || manifest == null) return;
+    final packageId = 'android:${manifest.version}:${manifest.sha256}';
+    if (_promptedPackage == packageId) return;
+    final navigator = _rootNavigatorKey.currentState;
+    if (navigator == null || navigator.canPop()) return;
+    final upload = ref.read(uploadQueueProvider);
+    final download = ref.read(downloadStateProvider);
+    if (upload.isProcessing ||
+        upload.pendingCount > 0 ||
+        download.isDownloading ||
+        download.pendingCount > 0) {
+      return;
+    }
+    _promptedPackage = packageId;
+    _updatePromptOpen = true;
+    unawaited(_showAndroidUpdatePrompt(manifest, packageId));
+  }
+
+  Future<void> _showAndroidUpdatePrompt(
+    AndroidUpdateManifest manifest,
+    String packageId,
+  ) async {
+    try {
+      final approved = await showDialog<bool>(
+        context: _rootNavigatorKey.currentContext!,
+        builder: (context) => AndroidUpdatePrompt(manifest: manifest),
+      );
+      if (!mounted || approved != true || _promptedPackage != packageId) return;
+      final update = ref.read(androidUpdateProvider);
+      if (update.phase != AndroidUpdatePhase.ready ||
+          update.manifest?.version != manifest.version ||
+          update.manifest?.sha256 != manifest.sha256) {
+        return;
+      }
+      // Android always displays its own installer (and potentially per-app
+      // unknown-sources settings); never claim a silent or automatic install.
+      await ref.read(androidUpdateProvider.notifier).install();
+    } catch (_) {
+      if (mounted && _promptedPackage == packageId) _promptedPackage = null;
+    } finally {
+      _updatePromptOpen = false;
+    }
+  }
+
   bool get _isDesktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
@@ -204,6 +273,14 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_isDesktop) {
       _setAppForeground(state == AppLifecycleState.resumed);
+      if (Platform.isAndroid && state == AppLifecycleState.resumed && mounted) {
+        // Startup's configLoaded callback performs the first check with the
+        // saved source. A premature check here could throttle that request.
+        if (ref.read(configProvider).valueOrNull != null) {
+          unawaited(ref.read(androidUpdateProvider.notifier).check());
+        }
+        _maybeOfferAndroidUpdate();
+      }
     }
   }
 
@@ -222,7 +299,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _windowsUpdateTimer?.cancel();
+    _automaticUpdateTimer?.cancel();
     _updatePromptTimer?.cancel();
     if (_isDesktop) windowManager.removeListener(this);
     super.dispose();
@@ -316,6 +393,10 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     if (Platform.isWindows) {
       ref.listen<WindowsUpdateState>(windowsUpdateProvider, (_, next) {
         if (next.phase == WindowsUpdatePhase.ready) _maybeOfferWindowsUpdate();
+      });
+    } else if (Platform.isAndroid) {
+      ref.listen<AndroidUpdateState>(androidUpdateProvider, (_, next) {
+        if (next.phase == AndroidUpdatePhase.ready) _maybeOfferAndroidUpdate();
       });
     }
 

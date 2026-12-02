@@ -860,5 +860,9 @@
   "windowsUpdateCheck": "Check for updates",
   "windowsUpdateDownload": "Download update",
   "windowsUpdateInstall": "Install and restart",
-  "windowsUpdateInstallConfirm": "RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?"
+  "windowsUpdateInstallConfirm": "RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?",
+  "androidUpdateTitle": "Android updates",
+  "androidUpdateInvalidSource": "Enter an HTTPS URL ending in /updates/remotesend/android/app-update.json, without credentials or query parameters.",
+  "androidUpdateInstall": "Open system installer",
+  "androidUpdateInstallConfirm": "The update package has been verified. Android's installer will open; you may need to allow installations from this app and confirm installation in the system dialog. Existing app data will be preserved."
 }

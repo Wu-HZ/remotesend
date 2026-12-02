@@ -3095,6 +3095,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?'**
   String get windowsUpdateInstallConfirm;
+
+  /// No description provided for @androidUpdateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Android updates'**
+  String get androidUpdateTitle;
+
+  /// No description provided for @androidUpdateInvalidSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS URL ending in /updates/remotesend/android/app-update.json, without credentials or query parameters.'**
+  String get androidUpdateInvalidSource;
+
+  /// No description provided for @androidUpdateInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Open system installer'**
+  String get androidUpdateInstall;
+
+  /// No description provided for @androidUpdateInstallConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'The update package has been verified. Android\'s installer will open; you may need to allow installations from this app and confirm installation in the system dialog. Existing app data will be preserved.'**
+  String get androidUpdateInstallConfirm;
 }
 
 class _AppLocalizationsDelegate

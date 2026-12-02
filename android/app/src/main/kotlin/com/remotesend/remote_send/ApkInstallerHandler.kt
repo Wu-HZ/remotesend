@@ -20,23 +20,39 @@ internal class ApkInstallerHandler(
     private val channel = MethodChannel(messenger, "remote_send/apk_installer")
     private var pendingPath: String? = null
     private var pendingResult: MethodChannel.Result? = null
+    private var pendingUpdateVersionName: String? = null
+    private var pendingUpdateVersionCode: Int? = null
 
     init {
         channel.setMethodCallHandler { call, result ->
-            if (call.method != "install") {
+            if (call.method != "install" && call.method != "installUpdate") {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             val path = call.argument<String>("path")
-            if (path.isNullOrBlank()) {
+            val versionName = if (call.method == "installUpdate") {
+                call.argument<String>("versionName")
+            } else null
+            val versionCode = if (call.method == "installUpdate") {
+                call.argument<Int>("versionCode")
+            } else null
+            if (path.isNullOrBlank() ||
+                (call.method == "installUpdate" &&
+                    (versionName.isNullOrBlank() || versionCode == null || versionCode <= 0))
+            ) {
                 result.success("failed")
                 return@setMethodCallHandler
             }
-            requestOrStartInstall(path, result)
+            requestOrStartInstall(path, result, versionName, versionCode)
         }
     }
 
-    private fun requestOrStartInstall(path: String, result: MethodChannel.Result) {
+    private fun requestOrStartInstall(
+        path: String,
+        result: MethodChannel.Result,
+        versionName: String?,
+        versionCode: Int?,
+    ) {
         val file = File(path)
         if (!file.isAbsolute || !file.isFile || !file.canRead() ||
             !file.extension.equals("apk", ignoreCase = true)
@@ -48,11 +64,26 @@ internal class ApkInstallerHandler(
             result.success("unavailable")
             return
         }
+        if (versionCode != null &&
+            (versionName == null ||
+                !AndroidUpdateApkVerifier.verify(
+                    activity.packageManager,
+                    activity.packageName,
+                    file,
+                    versionName,
+                    versionCode,
+                ))
+        ) {
+            result.success("untrusted")
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {
             pendingPath = file.absolutePath
             pendingResult = result
+            pendingUpdateVersionName = versionName
+            pendingUpdateVersionCode = versionCode
             try {
                 activity.startActivity(
                     Intent(
@@ -74,15 +105,30 @@ internal class ApkInstallerHandler(
     fun onResume() {
         val path = pendingPath ?: return
         val result = pendingResult ?: return
+        val versionName = pendingUpdateVersionName
+        val versionCode = pendingUpdateVersionCode
         pendingPath = null
         pendingResult = null
+        pendingUpdateVersionName = null
+        pendingUpdateVersionCode = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {
             result.success("permission_denied")
             return
         }
-        startInstaller(File(path), result)
+        val file = File(path)
+        if (versionCode != null &&
+            (versionName == null ||
+                !AndroidUpdateApkVerifier.verify(
+                    activity.packageManager, activity.packageName,
+                    file, versionName, versionCode,
+                ))
+        ) {
+            result.success("untrusted")
+            return
+        }
+        startInstaller(file, result)
     }
 
     private fun startInstaller(file: File, result: MethodChannel.Result) {
@@ -114,6 +160,8 @@ internal class ApkInstallerHandler(
         val result = pendingResult
         pendingPath = null
         pendingResult = null
+        pendingUpdateVersionName = null
+        pendingUpdateVersionCode = null
         result?.success(status)
     }
 

@@ -514,5 +514,9 @@
   "windowsUpdateCheck": "检查更新",
   "windowsUpdateDownload": "下载更新",
   "windowsUpdateInstall": "安装并重启",
-  "windowsUpdateInstallConfirm": "RemoteSend 将退出，替换程序文件后重新启动；配置、窗口状态及 Downloads 不会被覆盖。确定继续吗？"
+  "windowsUpdateInstallConfirm": "RemoteSend 将退出，替换程序文件后重新启动；配置、窗口状态及 Downloads 不会被覆盖。确定继续吗？",
+  "androidUpdateTitle": "Android 软件更新",
+  "androidUpdateInvalidSource": "请输入以 /updates/remotesend/android/app-update.json 结尾且无凭据、查询参数的 HTTPS 地址。",
+  "androidUpdateInstall": "打开系统安装器",
+  "androidUpdateInstallConfirm": "已验证更新包。将打开 Android 系统安装器；首次安装可能需要允许此来源安装应用，并在系统安装页确认。现有应用数据不会被覆盖。"
 }

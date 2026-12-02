@@ -1669,4 +1669,18 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get windowsUpdateInstallConfirm =>
       'RemoteSend 将退出，替换程序文件后重新启动；配置、窗口状态及 Downloads 不会被覆盖。确定继续吗？';
+
+  @override
+  String get androidUpdateTitle => 'Android 软件更新';
+
+  @override
+  String get androidUpdateInvalidSource =>
+      '请输入以 /updates/remotesend/android/app-update.json 结尾且无凭据、查询参数的 HTTPS 地址。';
+
+  @override
+  String get androidUpdateInstall => '打开系统安装器';
+
+  @override
+  String get androidUpdateInstallConfirm =>
+      '已验证更新包。将打开 Android 系统安装器；首次安装可能需要允许此来源安装应用，并在系统安装页确认。现有应用数据不会被覆盖。';
 }

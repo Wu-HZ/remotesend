@@ -71,7 +71,8 @@ class AppConfig {
   // Version 15 remembers the Android app selected to open download folders.
   // Version 16 adds the optional Windows update manifest URL override.
   // Version 17 enables automatic verified Windows update downloads by default.
-  static const int currentVersion = 17;
+  // Version 18 adds the independent signed Android update source and download policy.
+  static const int currentVersion = 18;
 
   static const String startPageText = 'text';
   static const String startPageFiles = 'files';
@@ -89,6 +90,10 @@ class AppConfig {
   /// Empty uses the built-in signed MeshCentral update feed on Windows.
   final String windowsUpdateManifestUrl;
   final bool windowsAutoDownloadUpdates;
+
+  /// Empty uses the independent built-in signed MeshCentral Android feed.
+  final String androidUpdateManifestUrl;
+  final bool androidAutoDownloadUpdates;
 
   /// Empty uses the Android system resolver; otherwise a flattened Activity component.
   final String androidFolderOpenerComponent;
@@ -117,6 +122,8 @@ class AppConfig {
     this.downloadLocation = '',
     this.windowsUpdateManifestUrl = '',
     this.windowsAutoDownloadUpdates = true,
+    this.androidUpdateManifestUrl = '',
+    this.androidAutoDownloadUpdates = true,
     this.androidFolderOpenerComponent = '',
     this.androidFolderOpenerLabel = '',
     String? localName,
@@ -219,6 +226,8 @@ class AppConfig {
     String? downloadLocation,
     String? windowsUpdateManifestUrl,
     bool? windowsAutoDownloadUpdates,
+    String? androidUpdateManifestUrl,
+    bool? androidAutoDownloadUpdates,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -245,6 +254,10 @@ class AppConfig {
           windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
       windowsAutoDownloadUpdates:
           windowsAutoDownloadUpdates ?? this.windowsAutoDownloadUpdates,
+      androidUpdateManifestUrl:
+          androidUpdateManifestUrl ?? this.androidUpdateManifestUrl,
+      androidAutoDownloadUpdates:
+          androidAutoDownloadUpdates ?? this.androidAutoDownloadUpdates,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -274,6 +287,8 @@ class AppConfig {
     String? downloadLocation,
     String? windowsUpdateManifestUrl,
     bool? windowsAutoDownloadUpdates,
+    String? androidUpdateManifestUrl,
+    bool? androidAutoDownloadUpdates,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -302,6 +317,10 @@ class AppConfig {
           windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
       windowsAutoDownloadUpdates:
           windowsAutoDownloadUpdates ?? this.windowsAutoDownloadUpdates,
+      androidUpdateManifestUrl:
+          androidUpdateManifestUrl ?? this.androidUpdateManifestUrl,
+      androidAutoDownloadUpdates:
+          androidAutoDownloadUpdates ?? this.androidAutoDownloadUpdates,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -334,6 +353,8 @@ class AppConfig {
       'downloadLocation': downloadLocation,
       'windowsUpdateManifestUrl': windowsUpdateManifestUrl,
       'windowsAutoDownloadUpdates': windowsAutoDownloadUpdates,
+      'androidUpdateManifestUrl': androidUpdateManifestUrl,
+      'androidAutoDownloadUpdates': androidAutoDownloadUpdates,
       'androidFolderOpenerComponent': androidFolderOpenerComponent,
       'androidFolderOpenerLabel': androidFolderOpenerLabel,
       'localName': localName,
@@ -384,6 +405,10 @@ class AppConfig {
           json['windowsUpdateManifestUrl'] as String? ?? '',
       windowsAutoDownloadUpdates:
           json['windowsAutoDownloadUpdates'] as bool? ?? true,
+      androidUpdateManifestUrl:
+          json['androidUpdateManifestUrl'] as String? ?? '',
+      androidAutoDownloadUpdates:
+          json['androidAutoDownloadUpdates'] as bool? ?? true,
       androidFolderOpenerComponent:
           json['androidFolderOpenerComponent'] as String? ?? '',
       androidFolderOpenerLabel:
@@ -505,6 +530,8 @@ class AppConfig {
         other.downloadLocation != downloadLocation ||
         other.windowsUpdateManifestUrl != windowsUpdateManifestUrl ||
         other.windowsAutoDownloadUpdates != windowsAutoDownloadUpdates ||
+        other.androidUpdateManifestUrl != androidUpdateManifestUrl ||
+        other.androidAutoDownloadUpdates != androidAutoDownloadUpdates ||
         other.androidFolderOpenerComponent != androidFolderOpenerComponent ||
         other.androidFolderOpenerLabel != androidFolderOpenerLabel ||
         other.localName != localName ||
@@ -539,6 +566,8 @@ class AppConfig {
       downloadLocation,
       windowsUpdateManifestUrl,
       windowsAutoDownloadUpdates,
+      androidUpdateManifestUrl,
+      androidAutoDownloadUpdates,
       androidFolderOpenerComponent,
       androidFolderOpenerLabel,
       localName,

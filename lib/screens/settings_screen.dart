@@ -24,7 +24,10 @@ import '../providers/gotify_coordinator_provider.dart';
 import '../providers/gotify_provider.dart';
 import '../providers/webdav_provider.dart';
 import '../providers/windows_update_provider.dart';
+import '../providers/android_update_provider.dart';
 import '../services/windows_update_service.dart';
+import '../services/android_update_service.dart';
+import '../widgets/android_update_prompt.dart';
 import '../services/android_folder_opener_service.dart';
 import '../services/download_path_service.dart';
 import '../services/gotify_service.dart';
@@ -115,6 +118,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 if (Platform.isWindows) ...[
                   _buildWindowsUpdateSection(l10n),
                   const SizedBox(height: 24),
+                ] else if (Platform.isAndroid) ...[
+                  _buildAndroidUpdateSection(l10n),
+                  const SizedBox(height: 24),
                 ],
 
                 // Data Section
@@ -193,6 +199,134 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildAndroidUpdateSection(AppLocalizations l10n) {
+    final update = ref.watch(androidUpdateProvider);
+    final config = ref.watch(configProvider).valueOrNull;
+    final configured = config?.androidUpdateManifestUrl ?? '';
+    final source = configured.isEmpty
+        ? androidUpdateManifestUrls.first
+        : configured;
+    final busy =
+        update.phase == AndroidUpdatePhase.checking ||
+        update.phase == AndroidUpdatePhase.downloading ||
+        update.phase == AndroidUpdatePhase.installing;
+    return _SettingsSection(
+      title: l10n.androidUpdateTitle,
+      icon: Icons.system_update,
+      children: [
+        ListTile(
+          title: Text(
+            l10n.windowsUpdateCurrent(
+              update.currentVersion.isEmpty ? '…' : update.currentVersion,
+            ),
+          ),
+          subtitle: Text(l10n.windowsUpdateSource(Uri.parse(source).host)),
+          trailing: IconButton(
+            tooltip: l10n.windowsUpdateEditSource,
+            onPressed: busy
+                ? null
+                : () =>
+                      _editWindowsUpdateSource(l10n, configured, android: true),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+        ),
+        SwitchListTile(
+          title: Text(l10n.windowsUpdateAutoDownload),
+          subtitle: Text(l10n.windowsUpdateAutoDownloadDescription),
+          value: config?.androidAutoDownloadUpdates ?? true,
+          onChanged: config == null
+              ? null
+              : (enabled) async {
+                  final saved = await ref
+                      .read(configProvider.notifier)
+                      .updateConfig(
+                        config.copyWith(androidAutoDownloadUpdates: enabled),
+                      );
+                  if (saved &&
+                      enabled &&
+                      mounted &&
+                      ref.read(androidUpdateProvider).phase ==
+                          AndroidUpdatePhase.available) {
+                    await ref.read(androidUpdateProvider.notifier).download();
+                  }
+                },
+        ),
+        if (update.lastChecked != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              l10n.windowsUpdateLastChecked(
+                update.lastChecked!.toLocal().toString().split('.').first,
+              ),
+            ),
+          ),
+        if (update.message.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              update.message,
+              style: TextStyle(
+                color: update.phase == AndroidUpdatePhase.failed
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+              ),
+            ),
+          ),
+        if (update.manifest != null && update.manifest!.notes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text(l10n.windowsUpdateNotes(update.manifest!.notes)),
+          ),
+        if (update.phase == AndroidUpdatePhase.downloading)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: LinearProgressIndicator(value: update.progress),
+          ),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: busy
+                    ? null
+                    : () => ref
+                          .read(androidUpdateProvider.notifier)
+                          .check(manual: true),
+                icon: const Icon(Icons.refresh),
+                label: Text(l10n.windowsUpdateCheck),
+              ),
+              if (update.phase == AndroidUpdatePhase.available)
+                FilledButton.icon(
+                  onPressed: () =>
+                      ref.read(androidUpdateProvider.notifier).download(),
+                  icon: const Icon(Icons.download),
+                  label: Text(l10n.windowsUpdateDownload),
+                ),
+              if (update.phase == AndroidUpdatePhase.ready &&
+                  update.manifest != null)
+                FilledButton.icon(
+                  onPressed: () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (_) =>
+                          AndroidUpdatePrompt(manifest: update.manifest!),
+                    );
+                    if (confirmed == true && mounted) {
+                      await ref.read(androidUpdateProvider.notifier).install();
+                    }
+                  },
+                  icon: const Icon(Icons.system_update_alt),
+                  label: Text(l10n.androidUpdateInstall),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -349,8 +483,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _editWindowsUpdateSource(
     AppLocalizations l10n,
-    String current,
-  ) async {
+    String current, {
+    bool android = false,
+  }) async {
     var value = current;
     String? error;
     final chosen = await showDialog<String>(
@@ -385,9 +520,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         uri.hasQuery ||
                         uri.hasFragment ||
                         !uri.path.endsWith(
-                          '/updates/remotesend/app-update.json',
+                          android
+                              ? '/updates/remotesend/android/app-update.json'
+                              : '/updates/remotesend/app-update.json',
                         ))) {
-                  setDialogState(() => error = l10n.windowsUpdateInvalidSource);
+                  setDialogState(
+                    () => error = android
+                        ? l10n.androidUpdateInvalidSource
+                        : l10n.windowsUpdateInvalidSource,
+                  );
                   return;
                 }
                 Navigator.pop(dialogContext, value);
@@ -403,9 +544,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (config == null) return;
     final saved = await ref
         .read(configProvider.notifier)
-        .updateConfig(config.copyWith(windowsUpdateManifestUrl: chosen));
+        .updateConfig(
+          android
+              ? config.copyWith(androidUpdateManifestUrl: chosen)
+              : config.copyWith(windowsUpdateManifestUrl: chosen),
+        );
     if (mounted && saved) {
-      await ref.read(windowsUpdateProvider.notifier).check(manual: true);
+      if (android) {
+        await ref.read(androidUpdateProvider.notifier).check(manual: true);
+      } else {
+        await ref.read(windowsUpdateProvider.notifier).check(manual: true);
+      }
     }
   }
 

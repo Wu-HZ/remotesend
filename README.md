@@ -14,6 +14,7 @@
 - **拖拽上传** — 桌面端拖入文件即传，支持直接上传和待传两种模式
 - **便携模式** — 配置文件放在软件目录下，适合 U 盘使用
 - **Windows ZIP 软件内更新** — 固定 MeshCentral 更新源，自动检查并下载、校验；用户确认后安装并保留原目录配置，详见 [更新说明](docs/windows-updates.md)
+- **Android 软件内更新** — 独立的签名 MeshCentral 更新源，自动下载并校验 APK，用户确认后交由 Android 系统安装器安装，详见 [Android 更新说明](docs/android-updates.md)
 - **跨平台** — Windows 和 Android
 - **主题** — 浅色/深色/跟随系统，自定义强调色
 - **Material You** — 支持动态取色

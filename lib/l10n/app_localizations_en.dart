@@ -1746,4 +1746,18 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get windowsUpdateInstallConfirm =>
       'RemoteSend will close to replace its program files, then restart. Config, window state, and Downloads will be preserved. Continue?';
+
+  @override
+  String get androidUpdateTitle => 'Android updates';
+
+  @override
+  String get androidUpdateInvalidSource =>
+      'Enter an HTTPS URL ending in /updates/remotesend/android/app-update.json, without credentials or query parameters.';
+
+  @override
+  String get androidUpdateInstall => 'Open system installer';
+
+  @override
+  String get androidUpdateInstallConfirm =>
+      'The update package has been verified. Android\'s installer will open; you may need to allow installations from this app and confirm installation in the system dialog. Existing app data will be preserved.';
 }

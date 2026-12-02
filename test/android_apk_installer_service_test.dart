@@ -26,6 +26,29 @@ void main() {
     expect(call?.arguments, {'path': path});
   });
 
+  test('update installation passes signed APK version to native verifier', () async {
+    MethodCall? call;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (methodCall) async {
+          call = methodCall;
+          return 'untrusted';
+        });
+    expect(
+      await service.installUpdate(
+        '/app/files/updates/verified.apk',
+        versionName: '1.2.0',
+        versionCode: 11,
+      ),
+      AndroidApkInstallResult.untrusted,
+    );
+    expect(call?.method, 'installUpdate');
+    expect(call?.arguments, {
+      'path': '/app/files/updates/verified.apk',
+      'versionName': '1.2.0',
+      'versionCode': 11,
+    });
+  });
+
   test('maps Android permission and installer failures', () async {
     var response = 'permission_denied';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
