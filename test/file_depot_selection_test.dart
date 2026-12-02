@@ -8,6 +8,8 @@ import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_send/l10n/app_localizations.dart';
@@ -56,6 +58,7 @@ class _Files extends WebDavService {
   final failedDeletes = <String>{};
   final failedDownloads = <String>{};
   bool includeNestedFile = false;
+  bool includeManyFiles = false;
 
   @override
   Future<WebDavResult<bool>> downloadFile(
@@ -140,7 +143,14 @@ class _Files extends WebDavService {
       return const WebDavResult.success([]);
     }
     return WebDavResult.success([
-      for (final name in ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'folder'])
+      for (final name in [
+        'a.txt',
+        'b.txt',
+        'c.txt',
+        'd.txt',
+        'folder',
+        if (includeManyFiles) ...[for (var i = 0; i < 25; i++) 'extra_$i.txt'],
+      ])
         if (!movedPaths.contains(name))
           RemoteFile(
             name: name,
@@ -205,6 +215,22 @@ void main() {
     container.dispose();
     await root.delete(recursive: true);
   });
+
+  void enableNativeWindowsDrag() {
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [
+        configProvider.overrideWith((ref) => config),
+        cameraSupportedProvider.overrideWithValue(false),
+        windowsNativeDragAndDropSupportedProvider.overrideWithValue(true),
+        webDavFilesServiceProvider.overrideWithValue(service),
+        downloadSourceServiceProvider.overrideWithValue((server) => service),
+        filesConnectionStatusProvider.overrideWith(
+          (ref) => _Connected(service),
+        ),
+      ],
+    );
+  }
 
   Future<void> show(
     WidgetTester tester, {
@@ -306,19 +332,7 @@ void main() {
   testWidgets(
     'Windows cached-path drag forbids an external move of local cache',
     (tester) async {
-      container.dispose();
-      container = ProviderContainer(
-        overrides: [
-          configProvider.overrideWith((ref) => config),
-          cameraSupportedProvider.overrideWithValue(false),
-          windowsNativeDragAndDropSupportedProvider.overrideWithValue(true),
-          webDavFilesServiceProvider.overrideWithValue(service),
-          downloadSourceServiceProvider.overrideWithValue((server) => service),
-          filesConnectionStatusProvider.overrideWith(
-            (ref) => _Connected(service),
-          ),
-        ],
-      );
+      enableNativeWindowsDrag();
       await show(tester, platform: TargetPlatform.windows);
       final dragWidget = tester.widget<DragItemWidget>(
         find
@@ -860,6 +874,85 @@ void main() {
     await swipe(tester, 'b.txt', 25);
     expect(selected(tester, 'b.txt'), isFalse);
   });
+
+  testWidgets(
+    'Windows mouse long hold enters selection without fetching remote content',
+    (tester) async {
+      await show(tester, platform: TargetPlatform.windows);
+      await tester.longPress(find.text('b.txt'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(selected(tester, 'b.txt'), isTrue);
+      expect(service.downloadedPaths, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'Windows short left-button vertical swipe scrolls without downloading or dragging',
+    (tester) async {
+      service.includeManyFiles = true;
+      await show(
+        tester,
+        size: const Size(560, 570),
+        platform: TargetPlatform.windows,
+      );
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final before = scroll.position.pixels;
+      final start = tester.getCenter(find.text('a.txt'));
+      final gesture = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveBy(const Offset(0, -90));
+      await tester.pump(const Duration(milliseconds: 70));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump(const Duration(milliseconds: 70));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(before + 50));
+      expect(service.downloadedPaths, isEmpty);
+      expect(container.read(downloadStateProvider).isDownloading, isFalse);
+    },
+  );
+
+  testWidgets(
+    'native Windows drag also leaves short mouse swipes to the list',
+    (tester) async {
+      if (!Platform.isWindows) return;
+      // Flutter's widget-test default target is not necessarily Windows,
+      // even when the host OS is Windows and ThemeData specifies Windows.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      service.includeManyFiles = true;
+      enableNativeWindowsDrag();
+      await show(
+        tester,
+        size: const Size(560, 570),
+        platform: TargetPlatform.windows,
+      );
+      // Prime the native plugin's pointer-kind detector. Otherwise its
+      // touch-to-mouse rebuild can replace the row during the first gesture.
+      await tester.tapAt(const Offset(2, 2), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('a.txt')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveBy(const Offset(0, -90));
+      await tester.pump(const Duration(milliseconds: 70));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump(const Duration(milliseconds: 70));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(50));
+      expect(service.downloadedPaths, isEmpty);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 
   testWidgets('mouse dragging does not trigger touch swipe selection', (
     tester,

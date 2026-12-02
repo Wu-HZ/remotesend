@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart' show HardwareKeyboard;
@@ -963,7 +964,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
     final parentRowCount = fileListState.isAtRoot ? 0 : 1;
     final contentRowCount = visibleFiles.isEmpty ? 1 : visibleFiles.length;
 
-    return RefreshIndicator(
+    final list = RefreshIndicator(
       onRefresh: () => ref.read(fileListProvider.notifier).refresh(),
       child: ListView.builder(
         controller: _scrollController,
@@ -994,6 +995,18 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           return _buildFileItem(l10n, file, downloadCache);
         },
       ),
+    );
+    // On Windows, a short left-button vertical swipe scrolls just like a
+    // finger swipe. The delayed OLE drag recognizer wins only after a hold.
+    if (Theme.of(context).platform != TargetPlatform.windows) return list;
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(
+        dragDevices: {
+          ...ScrollConfiguration.of(context).dragDevices,
+          PointerDeviceKind.mouse,
+        },
+      ),
+      child: list,
     );
   }
 
@@ -1103,8 +1116,11 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
           onSelected: (value) => _handleFileAction(l10n, value, file),
           itemBuilder: (context) => _buildFileMenuItems(l10n, file),
         ),
-        // A phone long press begins a drag; a stationary hold still selects it.
-        onLongPress: _usesMouseDrags
+        // Only Windows uses a delayed draggable. Its own recognizer must win
+        // the long press; the Linux/macOS selection gesture stays unchanged.
+        onLongPress:
+            _usesMouseDrags &&
+                Theme.of(context).platform != TargetPlatform.windows
             ? () => _toggleFileSelection(file, !_isFileSelected(file))
             : null,
         onTap: () {
@@ -1159,7 +1175,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
               ),
             ),
           )
-        : _usesMouseDrags
+        : _usesMouseDrags &&
+              Theme.of(context).platform != TargetPlatform.windows
         ? Draggable<RemoteFile>(
             data: file,
             feedback: _buildDragFeedback(l10n, file),
@@ -1419,6 +1436,9 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       final nextKey = session.dragging.value ? dragKey : null;
       if (_activeWindowsDragKey != nextKey) {
         setState(() => _activeWindowsDragKey = nextKey);
+        if (nextKey != null && _selectedFileKeys.isEmpty) {
+          _toggleFileSelection(file, true);
+        }
       }
     }
 

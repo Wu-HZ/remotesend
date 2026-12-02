@@ -27,6 +27,9 @@ linter:
 analyzer:
   exclude:
     - "localsend_reference/**"
+    # Vendor packages have their own pubspecs (and Cargokit's build_tool);
+    # analyze the app here and validate vendor changes through package tests.
+    - "third_party/**"
 
 # Additional information about this file can be found at
 # https://dart.dev/guides/language/analysis-options

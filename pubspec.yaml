@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.2.0+9
+version: 1.2.0+10
 
 environment:
   sdk: ^3.8.1
@@ -89,6 +89,15 @@ dependencies:
   cryptography: 2.7.0
   package_info_plus: 8.3.0
   archive: 4.0.7
+
+# Two upstream 0.9.1 fixes: delayed Windows OLE drag gesture, and skip
+# evaluating lazy CF_HDROP while an OLE drag is still inside our own window.
+# Keep these patches local until upstream behavior is verified compatible.
+dependency_overrides:
+  super_drag_and_drop:
+    path: third_party/super_drag_and_drop
+  super_native_extensions:
+    path: third_party/super_native_extensions
 
 dev_dependencies:
   flutter_test:

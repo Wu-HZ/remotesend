@@ -32,6 +32,11 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+# Native vendored plugins build Rust artifacts locally.
+/third_party/**/target/
+/third_party/**/build/
+/third_party/super_drag_and_drop/pubspec.lock
+/third_party/super_native_extensions/pubspec.lock
 
 # Symbolication related
 app.*.symbols
