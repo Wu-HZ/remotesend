@@ -95,6 +95,7 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
   WindowsUpdateStage? _stage;
   Future<void>? _initializing;
   DateTime? _lastAttempt;
+  String? _failedAutomaticPackage;
 
   Future<void> initialize() => _initializing ??= _load();
 
@@ -223,6 +224,16 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
         installResult: state.installResult,
         installFailed: state.installFailed,
       );
+      if (newer &&
+          _ref.read(configProvider).valueOrNull?.windowsAutoDownloadUpdates !=
+              false) {
+        final packageId = '${manifest.version}:${manifest.sha256}';
+        if (_failedAutomaticPackage == packageId) {
+          state = state.copyWith(message: '自动下载失败，请在设置中重试');
+        } else {
+          await download();
+        }
+      }
     } catch (error) {
       if (!mounted) return;
       state = state.copyWith(
@@ -253,6 +264,7 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
       );
       _stage = await _installer.prepare(zip, manifest);
       if (!mounted) return;
+      _failedAutomaticPackage = null;
       state = state.copyWith(
         phase: WindowsUpdatePhase.ready,
         progress: 1,
@@ -260,8 +272,9 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
       );
     } catch (error) {
       if (!mounted) return;
+      _failedAutomaticPackage = '${manifest.version}:${manifest.sha256}';
       state = state.copyWith(
-        phase: WindowsUpdatePhase.failed,
+        phase: WindowsUpdatePhase.available,
         message: error is WindowsUpdateException ? error.message : '下载或准备更新失败',
       );
     }

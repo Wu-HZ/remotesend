@@ -1644,6 +1644,20 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get windowsUpdateAutoDownload => '自动下载已校验的更新';
+
+  @override
+  String get windowsUpdateAutoDownloadDescription => '后台下载；安装前始终需要你确认。';
+
+  @override
+  String windowsUpdateReadyTitle(String version) {
+    return '更新 $version 已准备就绪';
+  }
+
+  @override
+  String get windowsUpdateLater => '稍后';
+
+  @override
   String get windowsUpdateCheck => '检查更新';
 
   @override

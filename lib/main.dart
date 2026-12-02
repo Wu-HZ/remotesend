@@ -14,6 +14,7 @@ import 'utils/native_drop_file_reader.dart';
 import 'l10n/app_localizations.dart';
 import 'providers/app_visibility_provider.dart';
 import 'providers/clipboard_sync_provider.dart';
+import 'providers/download_state_provider.dart';
 import 'providers/config_provider.dart';
 import 'providers/gotify_coordinator_provider.dart';
 import 'providers/text_send_provider.dart';
@@ -27,6 +28,8 @@ import 'providers/opened_file_provider.dart';
 import 'screens/home_screen.dart';
 import 'services/window_service.dart';
 import 'services/clipboard_sync_background.dart';
+import 'services/windows_update_manifest.dart';
+import 'widgets/windows_update_prompt.dart';
 
 @pragma('vm:entry-point')
 void clipboardSyncBackgroundMain() {
@@ -87,6 +90,10 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   bool _isDragging = false;
   final List<SharedMedia> _pendingSharedMedia = [];
   Timer? _windowsUpdateTimer;
+  Timer? _updatePromptTimer;
+  final _rootNavigatorKey = GlobalKey<NavigatorState>();
+  String? _promptedPackage;
+  bool _updatePromptOpen = false;
 
   @override
   void initState() {
@@ -113,6 +120,9 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
             }
           }),
         );
+        _updatePromptTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+          _maybeOfferWindowsUpdate();
+        });
         _windowsUpdateTimer = Timer.periodic(const Duration(minutes: 15), (_) {
           if (mounted) {
             unawaited(ref.read(windowsUpdateProvider.notifier).check());
@@ -120,6 +130,66 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
         });
       }
     });
+  }
+
+  void _maybeOfferWindowsUpdate() {
+    if (!mounted ||
+        !Platform.isWindows ||
+        _updatePromptOpen ||
+        _isDragging ||
+        !ref.read(appForegroundProvider)) {
+      return;
+    }
+    final update = ref.read(windowsUpdateProvider);
+    final manifest = update.manifest;
+    if (update.phase != WindowsUpdatePhase.ready || manifest == null) return;
+    final packageId = '${manifest.version}:${manifest.sha256}';
+    if (_promptedPackage == packageId) return;
+    final navigator = _rootNavigatorKey.currentState;
+    if (navigator == null || navigator.canPop()) return;
+    final upload = ref.read(uploadQueueProvider);
+    final download = ref.read(downloadStateProvider);
+    if (upload.isProcessing ||
+        upload.pendingCount > 0 ||
+        download.isDownloading ||
+        download.pendingCount > 0) {
+      return;
+    }
+    _promptedPackage = packageId;
+    _updatePromptOpen = true;
+    unawaited(_showWindowsUpdatePrompt(manifest, packageId));
+  }
+
+  Future<void> _showWindowsUpdatePrompt(
+    WindowsUpdateManifest manifest,
+    String packageId,
+  ) async {
+    try {
+      final approved = await showDialog<bool>(
+        context: _rootNavigatorKey.currentContext!,
+        builder: (context) => WindowsUpdatePrompt(manifest: manifest),
+      );
+      if (!mounted || approved != true || _promptedPackage != packageId) return;
+      final update = ref.read(windowsUpdateProvider);
+      if (update.phase != WindowsUpdatePhase.ready ||
+          update.manifest?.version != manifest.version ||
+          update.manifest?.sha256 != manifest.sha256) {
+        return;
+      }
+      final installed = await ref
+          .read(windowsUpdateProvider.notifier)
+          .install();
+      if (mounted &&
+          !installed &&
+          ref.read(windowsUpdateProvider).phase == WindowsUpdatePhase.ready) {
+        _promptedPackage =
+            null; // A transfer started while the prompt was open.
+      }
+    } catch (_) {
+      if (mounted && _promptedPackage == packageId) _promptedPackage = null;
+    } finally {
+      _updatePromptOpen = false;
+    }
   }
 
   bool get _isDesktop =>
@@ -142,6 +212,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     _setAppForeground(true);
     if (Platform.isWindows && mounted) {
       unawaited(ref.read(windowsUpdateProvider.notifier).check());
+      _maybeOfferWindowsUpdate();
     }
   }
 
@@ -152,6 +223,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _windowsUpdateTimer?.cancel();
+    _updatePromptTimer?.cancel();
     if (_isDesktop) windowManager.removeListener(this);
     super.dispose();
   }
@@ -241,6 +313,12 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
       });
     });
 
+    if (Platform.isWindows) {
+      ref.listen<WindowsUpdateState>(windowsUpdateProvider, (_, next) {
+        if (next.phase == WindowsUpdatePhase.ready) _maybeOfferWindowsUpdate();
+      });
+    }
+
     // Keep Gotify event handling alive while the app is running.
     ref.watch(gotifyCoordinatorProvider);
     ref.watch(clipboardSyncProvider);
@@ -314,6 +392,7 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
         );
 
         return MaterialApp(
+          navigatorKey: _rootNavigatorKey,
           title: 'RemoteSend',
           debugShowCheckedModeBanner: false,
           localizationsDelegates: const [

@@ -3048,6 +3048,30 @@ abstract class AppLocalizations {
   /// **'What\'s new: {notes}'**
   String windowsUpdateNotes(String notes);
 
+  /// No description provided for @windowsUpdateAutoDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically download verified updates'**
+  String get windowsUpdateAutoDownload;
+
+  /// No description provided for @windowsUpdateAutoDownloadDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloads in the background; installation always asks you first.'**
+  String get windowsUpdateAutoDownloadDescription;
+
+  /// No description provided for @windowsUpdateReadyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Update {version} is ready'**
+  String windowsUpdateReadyTitle(String version);
+
+  /// No description provided for @windowsUpdateLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get windowsUpdateLater;
+
   /// No description provided for @windowsUpdateCheck.
   ///
   /// In en, this message translates to:

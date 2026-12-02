@@ -5,19 +5,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:remote_send/models/app_config.dart';
+import 'package:remote_send/models/upload_queue.dart';
 import 'package:remote_send/providers/config_provider.dart';
 import 'package:remote_send/providers/windows_update_provider.dart';
+import 'package:remote_send/providers/upload_queue_provider.dart';
+import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/services/config_service.dart';
 import 'package:remote_send/services/windows_update_installer.dart';
 import 'package:remote_send/services/windows_update_manifest.dart';
 import 'package:remote_send/services/windows_update_service.dart';
 
 class _Config extends ConfigNotifier {
-  _Config() : super(ConfigService()) {
+  _Config({bool autoDownload = false}) : super(ConfigService()) {
     state = AsyncData(
       AppConfig(
         windowsUpdateManifestUrl:
             'https://example.org/updates/remotesend/app-update.json',
+        windowsAutoDownloadUpdates: autoDownload,
       ),
     );
   }
@@ -28,6 +32,7 @@ class _Service extends WindowsUpdateService {
   final Directory root;
   String? requested;
   bool fail = false;
+  bool failDownload = false;
   int downloads = 0;
   @override
   Future<Directory> cacheDirectory() async => root;
@@ -50,10 +55,27 @@ class _Service extends WindowsUpdateService {
     void Function(int)? onBytes,
   }) async {
     downloads++;
+    if (failDownload) throw const WindowsUpdateException('download error');
     onBytes?.call(3);
     final file = File('${root.path}${Platform.pathSeparator}test.zip');
     await file.writeAsBytes([1, 2, 3]);
     return file;
+  }
+}
+
+class _Uploads extends UploadQueueNotifier {
+  _Uploads(Ref ref) : super(ref.read(webDavFilesServiceProvider), ref) {
+    state = const UploadQueueState(
+      items: [
+        UploadItem(
+          id: 'busy',
+          localPath: 'a',
+          remotePath: 'a',
+          fileName: 'a',
+          fileSize: 1,
+        ),
+      ],
+    );
   }
 }
 
@@ -137,6 +159,96 @@ void main() {
     },
   );
 
+  test(
+    'automatic checks download and stage a verified update without a second click',
+    () async {
+      final autoContainer = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith((ref) => _Config(autoDownload: true)),
+          windowsUpdateServiceProvider.overrideWithValue(service),
+          windowsUpdateInstallerProvider.overrideWithValue(_Installer(root)),
+        ],
+      );
+      try {
+        await autoContainer.read(windowsUpdateProvider.notifier).check();
+        expect(
+          autoContainer.read(windowsUpdateProvider).phase,
+          WindowsUpdatePhase.ready,
+        );
+        expect(service.downloads, 1);
+        await autoContainer.read(windowsUpdateProvider.notifier).check();
+        expect(service.downloads, 1);
+      } finally {
+        autoContainer.dispose();
+      }
+    },
+  );
+
+  test(
+    'automatic download fails once and manual retry remains available',
+    () async {
+      service.failDownload = true;
+      final autoContainer = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith((ref) => _Config(autoDownload: true)),
+          windowsUpdateServiceProvider.overrideWithValue(service),
+          windowsUpdateInstallerProvider.overrideWithValue(_Installer(root)),
+        ],
+      );
+      try {
+        final notifier = autoContainer.read(windowsUpdateProvider.notifier);
+        await notifier.check();
+        expect(
+          autoContainer.read(windowsUpdateProvider).phase,
+          WindowsUpdatePhase.available,
+        );
+        expect(service.downloads, 1);
+        await notifier.check(manual: true);
+        expect(service.downloads, 1);
+        service.failDownload = false;
+        await notifier.download();
+        expect(
+          autoContainer.read(windowsUpdateProvider).phase,
+          WindowsUpdatePhase.ready,
+        );
+        expect(service.downloads, 2);
+      } finally {
+        autoContainer.dispose();
+      }
+    },
+  );
+
+  test('a transfer queued after staging prevents restart', () async {
+    final busyContainer = ProviderContainer(
+      overrides: [
+        configProvider.overrideWith((ref) => _Config()),
+        windowsUpdateServiceProvider.overrideWithValue(service),
+        windowsUpdateInstallerProvider.overrideWithValue(_Installer(root)),
+        uploadQueueProvider.overrideWith((ref) => _Uploads(ref)),
+      ],
+    );
+    try {
+      final notifier = busyContainer.read(windowsUpdateProvider.notifier);
+      await notifier.check(manual: true);
+      await notifier.download();
+      expect(
+        busyContainer.read(windowsUpdateProvider).phase,
+        WindowsUpdatePhase.ready,
+      );
+      expect(await notifier.install(), isFalse);
+      expect(
+        busyContainer.read(windowsUpdateProvider).phase,
+        WindowsUpdatePhase.ready,
+      );
+      expect(
+        busyContainer.read(windowsUpdateProvider).message,
+        contains('文件传输'),
+      );
+    } finally {
+      busyContainer.dispose();
+    }
+  });
+
   test('check failure is nonfatal and visible', () async {
     service.fail = true;
     final notifier = container.read(windowsUpdateProvider.notifier);
@@ -190,6 +302,13 @@ void main() {
     );
     final decoded = AppConfig.fromJsonString(config.toJsonString());
     expect(decoded.windowsUpdateManifestUrl, config.windowsUpdateManifestUrl);
+    expect(decoded.windowsAutoDownloadUpdates, isTrue);
+    expect(
+      decoded
+          .copyWith(windowsAutoDownloadUpdates: false)
+          .windowsAutoDownloadUpdates,
+      isFalse,
+    );
     expect(
       decoded.copyWith(startPage: 'files').windowsUpdateManifestUrl,
       config.windowsUpdateManifestUrl,
@@ -200,6 +319,13 @@ void main() {
         'servers': [],
       }).windowsUpdateManifestUrl,
       isEmpty,
+    );
+    expect(
+      AppConfig.fromJson({
+        'version': 16,
+        'servers': [],
+      }).windowsAutoDownloadUpdates,
+      isTrue,
     );
   });
 }

@@ -198,8 +198,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Widget _buildWindowsUpdateSection(AppLocalizations l10n) {
     final update = ref.watch(windowsUpdateProvider);
-    final configured =
-        ref.watch(configProvider).valueOrNull?.windowsUpdateManifestUrl ?? '';
+    final config = ref.watch(configProvider).valueOrNull;
+    final configured = config?.windowsUpdateManifestUrl ?? '';
     final source = configured.isEmpty
         ? windowsUpdateManifestUrls.first
         : configured;
@@ -225,6 +225,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 : () => _editWindowsUpdateSource(l10n, configured),
             icon: const Icon(Icons.edit_outlined),
           ),
+        ),
+        SwitchListTile(
+          title: Text(l10n.windowsUpdateAutoDownload),
+          subtitle: Text(l10n.windowsUpdateAutoDownloadDescription),
+          value: config?.windowsAutoDownloadUpdates ?? true,
+          onChanged: config == null
+              ? null
+              : (enabled) async {
+                  final saved = await ref
+                      .read(configProvider.notifier)
+                      .updateConfig(
+                        config.copyWith(windowsAutoDownloadUpdates: enabled),
+                      );
+                  if (saved &&
+                      enabled &&
+                      mounted &&
+                      ref.read(windowsUpdateProvider).phase ==
+                          WindowsUpdatePhase.available) {
+                    await ref.read(windowsUpdateProvider.notifier).download();
+                  }
+                },
         ),
         if (update.lastChecked != null)
           Padding(

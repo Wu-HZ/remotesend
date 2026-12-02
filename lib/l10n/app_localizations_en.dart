@@ -1719,6 +1719,22 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get windowsUpdateAutoDownload =>
+      'Automatically download verified updates';
+
+  @override
+  String get windowsUpdateAutoDownloadDescription =>
+      'Downloads in the background; installation always asks you first.';
+
+  @override
+  String windowsUpdateReadyTitle(String version) {
+    return 'Update $version is ready';
+  }
+
+  @override
+  String get windowsUpdateLater => 'Later';
+
+  @override
   String get windowsUpdateCheck => 'Check for updates';
 
   @override

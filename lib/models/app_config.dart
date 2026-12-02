@@ -70,7 +70,8 @@ class AppConfig {
   // Version 14 adds the desktop loopback upload API opt-in and token.
   // Version 15 remembers the Android app selected to open download folders.
   // Version 16 adds the optional Windows update manifest URL override.
-  static const int currentVersion = 16;
+  // Version 17 enables automatic verified Windows update downloads by default.
+  static const int currentVersion = 17;
 
   static const String startPageText = 'text';
   static const String startPageFiles = 'files';
@@ -87,6 +88,7 @@ class AppConfig {
 
   /// Empty uses the built-in signed MeshCentral update feed on Windows.
   final String windowsUpdateManifestUrl;
+  final bool windowsAutoDownloadUpdates;
 
   /// Empty uses the Android system resolver; otherwise a flattened Activity component.
   final String androidFolderOpenerComponent;
@@ -114,6 +116,7 @@ class AppConfig {
     this.portableMode = false,
     this.downloadLocation = '',
     this.windowsUpdateManifestUrl = '',
+    this.windowsAutoDownloadUpdates = true,
     this.androidFolderOpenerComponent = '',
     this.androidFolderOpenerLabel = '',
     String? localName,
@@ -215,6 +218,7 @@ class AppConfig {
     bool? portableMode,
     String? downloadLocation,
     String? windowsUpdateManifestUrl,
+    bool? windowsAutoDownloadUpdates,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -239,6 +243,8 @@ class AppConfig {
       downloadLocation: downloadLocation ?? this.downloadLocation,
       windowsUpdateManifestUrl:
           windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
+      windowsAutoDownloadUpdates:
+          windowsAutoDownloadUpdates ?? this.windowsAutoDownloadUpdates,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -267,6 +273,7 @@ class AppConfig {
     bool? portableMode,
     String? downloadLocation,
     String? windowsUpdateManifestUrl,
+    bool? windowsAutoDownloadUpdates,
     String? androidFolderOpenerComponent,
     String? androidFolderOpenerLabel,
     String? localName,
@@ -293,6 +300,8 @@ class AppConfig {
       downloadLocation: downloadLocation ?? this.downloadLocation,
       windowsUpdateManifestUrl:
           windowsUpdateManifestUrl ?? this.windowsUpdateManifestUrl,
+      windowsAutoDownloadUpdates:
+          windowsAutoDownloadUpdates ?? this.windowsAutoDownloadUpdates,
       androidFolderOpenerComponent:
           androidFolderOpenerComponent ?? this.androidFolderOpenerComponent,
       androidFolderOpenerLabel:
@@ -324,6 +333,7 @@ class AppConfig {
       'portableMode': portableMode,
       'downloadLocation': downloadLocation,
       'windowsUpdateManifestUrl': windowsUpdateManifestUrl,
+      'windowsAutoDownloadUpdates': windowsAutoDownloadUpdates,
       'androidFolderOpenerComponent': androidFolderOpenerComponent,
       'androidFolderOpenerLabel': androidFolderOpenerLabel,
       'localName': localName,
@@ -372,6 +382,8 @@ class AppConfig {
       downloadLocation: json['downloadLocation'] as String? ?? '',
       windowsUpdateManifestUrl:
           json['windowsUpdateManifestUrl'] as String? ?? '',
+      windowsAutoDownloadUpdates:
+          json['windowsAutoDownloadUpdates'] as bool? ?? true,
       androidFolderOpenerComponent:
           json['androidFolderOpenerComponent'] as String? ?? '',
       androidFolderOpenerLabel:
@@ -492,6 +504,7 @@ class AppConfig {
         other.portableMode != portableMode ||
         other.downloadLocation != downloadLocation ||
         other.windowsUpdateManifestUrl != windowsUpdateManifestUrl ||
+        other.windowsAutoDownloadUpdates != windowsAutoDownloadUpdates ||
         other.androidFolderOpenerComponent != androidFolderOpenerComponent ||
         other.androidFolderOpenerLabel != androidFolderOpenerLabel ||
         other.localName != localName ||
@@ -525,6 +538,7 @@ class AppConfig {
       portableMode,
       downloadLocation,
       windowsUpdateManifestUrl,
+      windowsAutoDownloadUpdates,
       androidFolderOpenerComponent,
       androidFolderOpenerLabel,
       localName,
