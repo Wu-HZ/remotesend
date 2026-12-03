@@ -2814,6 +2814,24 @@ abstract class AppLocalizations {
   /// **'Using the existing Gotify receiving-device setting:'**
   String get clipboardSyncUsesGotifyTargets;
 
+  /// No description provided for @clipboardSyncWindowsRemembered.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows remembers this switch across restarts. Connection failures and receiving-device changes do not turn it off; synchronization resumes while RemoteSend is running.'**
+  String get clipboardSyncWindowsRemembered;
+
+  /// No description provided for @clipboardSyncConnectionChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The Gotify server, credentials, or device identity changed. Turn sync on again to confirm the new connection.'**
+  String get clipboardSyncConnectionChanged;
+
+  /// No description provided for @clipboardSyncNeedsGotify.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync is paused. Enable Gotify and check its connection settings; your sync choice is retained.'**
+  String get clipboardSyncNeedsGotify;
+
   /// No description provided for @rootClipboardTitle.
   ///
   /// In en, this message translates to:

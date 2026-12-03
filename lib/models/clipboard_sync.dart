@@ -11,6 +11,8 @@ class ClipboardSyncConfig {
 
   final GotifyConfig gotify;
   final String name;
+  // Windows: durable user intent, independent of engine/connection health.
+  // Android: shared with the foreground service's explicit stop/permission flow.
   final bool enabled;
 
   bool get valid => gotify.isConfigured && name.length <= 128;

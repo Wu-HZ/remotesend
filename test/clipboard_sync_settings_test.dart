@@ -17,12 +17,21 @@ class _Platform extends ClipboardSyncPlatform {
   ClipboardSyncConfig? saved;
   ClipboardSyncStatus current = const ClipboardSyncStatus();
   final stream = StreamController<ClipboardSyncStatus>.broadcast(sync: true);
-  int starts = 0, stops = 0;
-  bool failOnStart = false;
+  int starts = 0, stops = 0, saves = 0;
+  bool failOnStart = false, failOnSave = false, failOnLoad = false;
+  Completer<void>? loadGate, saveGate;
   @override
-  Future<ClipboardSyncConfig?> load() async => saved;
+  Future<ClipboardSyncConfig?> load() async {
+    await loadGate?.future;
+    if (failOnLoad) throw StateError('storage unavailable');
+    return saved;
+  }
+
   @override
   Future<void> save(ClipboardSyncConfig cfg) async {
+    saves++;
+    await saveGate?.future;
+    if (failOnSave) throw StateError('storage unavailable');
     saved = ClipboardSyncConfig.fromJson(cfg.toJson());
   }
 
@@ -53,9 +62,13 @@ class _Engine extends ClipboardSyncEngine {
     void Function(ClipboardSyncStatus) onStatus,
   ) : super(config: config, clipboard: _NoClipboard(), onStatus: onStatus);
   int starts = 0, stops = 0;
+  bool failOnStart = false;
+  Completer<void>? startGate;
   @override
   Future<void> start() async {
     starts++;
+    await startGate?.future;
+    if (failOnStart) throw StateError('startup unavailable');
     onStatus(const ClipboardSyncStatus(phase: 'waiting'));
   }
 
@@ -82,6 +95,16 @@ AppConfig _app() => AppConfig(
     clientToken: 'client',
     deviceId: 'local',
     targetDeviceIds: ['phone'],
+  ),
+);
+
+Widget _screen(ProviderContainer container) => UncontrolledProviderScope(
+  container: container,
+  child: const MaterialApp(
+    locale: Locale('en'),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: ClipboardSyncScreen(),
   ),
 );
 
@@ -242,6 +265,306 @@ void main() {
     },
   );
 
+  group('Windows sync remembers user intent separately from runtime', () {
+    late _Platform platform;
+    late AppConfig app;
+    late ClipboardSyncController controller;
+    late List<_Engine> engines;
+    bool failOnStart = false;
+
+    setUp(() {
+      platform = _Platform();
+      app = _app();
+      engines = [];
+      failOnStart = false;
+      platform.saved = ClipboardSyncConfig(
+        gotify: app.gotify,
+        name: app.localName,
+        enabled: true,
+      );
+      controller = ClipboardSyncController(
+        platform,
+        android: false,
+        desktopEngineBuilder: (config, onStatus) {
+          final engine = _Engine(config, onStatus)..failOnStart = failOnStart;
+          engines.add(engine);
+          return engine;
+        },
+      );
+    });
+
+    tearDown(() async {
+      controller.dispose();
+      await platform.stream.close();
+    });
+
+    test('startup does not rewrite an unchanged saved switch', () async {
+      await controller.configureConnection(app);
+      expect(platform.saves, 0);
+      expect(controller.state.config!.enabled, isTrue);
+    });
+
+    test('target ordering alone does not stop an active session', () async {
+      app = app.copyWith(
+        gotify: app.gotify.copyWith(targetDeviceIds: ['phone', 'tablet']),
+      );
+      platform.saved = platform.saved!.copyWith(gotify: app.gotify);
+      await controller.configureConnection(app);
+      await controller.configureConnection(
+        app.copyWith(
+          gotify: app.gotify.copyWith(targetDeviceIds: ['tablet', 'phone']),
+        ),
+      );
+      expect(controller.state.config!.enabled, isTrue);
+      expect(platform.saved!.enabled, isTrue);
+      expect(engines, hasLength(1));
+      expect(engines.single.stops, 0);
+    });
+
+    test('new targets rebuild the session without disabling sync', () async {
+      await controller.configureConnection(app);
+      final next = app.copyWith(
+        gotify: app.gotify.copyWith(targetDeviceIds: ['tablet']),
+      );
+      await controller.configureConnection(next);
+      expect(engines, hasLength(2));
+      expect(engines.first.stops, 1);
+      expect(engines.last.config.gotify.targetDeviceIds, ['tablet']);
+      expect(controller.state.config!.enabled, isTrue);
+      expect(platform.saved!.enabled, isTrue);
+      controller.dispose();
+      controller = ClipboardSyncController(
+        platform,
+        android: false,
+        desktopEngineBuilder: (config, onStatus) {
+          final engine = _Engine(config, onStatus);
+          engines.add(engine);
+          return engine;
+        },
+      );
+      await controller.configureConnection(next);
+      expect(engines, hasLength(3));
+      expect(controller.state.config!.enabled, isTrue);
+    });
+
+    test(
+      'startup uses current targets while preserving saved choice',
+      () async {
+        platform.saved = platform.saved!.copyWith(
+          gotify: app.gotify.copyWith(targetDeviceIds: ['old-phone']),
+        );
+        await controller.configureConnection(app);
+        expect(engines.single.config.gotify.targetDeviceIds, ['phone']);
+        expect(controller.state.config!.enabled, isTrue);
+        expect(platform.saved!.enabled, isTrue);
+      },
+    );
+
+    test(
+      'disabled Gotify pauses the session, not the saved sync choice',
+      () async {
+        await controller.configureConnection(app);
+        await controller.configureConnection(
+          app.copyWith(gotify: app.gotify.copyWith(enabled: false)),
+        );
+        expect(engines.single.stops, 1);
+        expect(controller.state.config!.enabled, isTrue);
+        expect(platform.saved!.enabled, isTrue);
+        expect(controller.state.status.phase, 'paused');
+        await controller.configureConnection(app);
+        expect(engines, hasLength(2));
+        expect(controller.state.status.phase, 'waiting');
+        expect(controller.state.error, isNull);
+      },
+    );
+
+    test('name changes refresh the session without disabling it', () async {
+      await controller.configureConnection(app);
+      await controller.configureConnection(app.copyWith(localName: 'New PC'));
+      expect(engines, hasLength(2));
+      expect(engines.last.config.name, 'New PC');
+      expect(platform.saved!.name, 'New PC');
+      expect(platform.saved!.enabled, isTrue);
+    });
+
+    test(
+      'old engine callbacks cannot disturb the replacement session',
+      () async {
+        await controller.configureConnection(app);
+        final old = engines.single;
+        await controller.configureConnection(
+          app.copyWith(
+            gotify: app.gotify.copyWith(targetDeviceIds: ['tablet']),
+          ),
+        );
+        old.onStatus(
+          const ClipboardSyncStatus(phase: 'error', error: 'old_error'),
+        );
+        expect(controller.state.status.phase, 'waiting');
+        expect(controller.state.status.error, isNull);
+        expect(controller.state.config!.enabled, isTrue);
+      },
+    );
+
+    test(
+      'startup with a different identity does not resume the old consent',
+      () async {
+        platform.saved = platform.saved!.copyWith(
+          gotify: app.gotify.copyWith(clientToken: 'previous-client'),
+        );
+        await controller.configureConnection(app);
+        expect(engines, isEmpty);
+        expect(platform.saved!.enabled, isFalse);
+        expect(controller.state.error, 'connection_changed');
+      },
+    );
+
+    test('identity changes still require explicit consent', () async {
+      await controller.configureConnection(app);
+      await controller.configureConnection(
+        app.copyWith(gotify: app.gotify.copyWith(appToken: 'different-app')),
+      );
+      expect(engines.single.stops, 1);
+      expect(controller.state.config!.enabled, isFalse);
+      expect(platform.saved!.enabled, isFalse);
+      expect(controller.state.error, 'connection_changed');
+    });
+
+    testWidgets('failed vault reads never overwrite the saved choice', (
+      tester,
+    ) async {
+      platform.failOnLoad = true;
+      await controller.configureConnection(app);
+      expect(platform.saves, 0);
+      expect(platform.saved!.enabled, isTrue);
+      expect(controller.state.error, 'platform_failed');
+      platform.failOnLoad = false;
+      await tester.pump(const Duration(seconds: 3));
+      expect(engines, hasLength(1));
+      expect(controller.state.config!.enabled, isTrue);
+      expect(platform.saves, 0);
+    });
+
+    testWidgets('failed startup preserves the switch and retries', (
+      tester,
+    ) async {
+      failOnStart = true;
+      await controller.configureConnection(app);
+      expect(platform.saved!.enabled, isTrue);
+      expect(controller.state.config!.enabled, isTrue);
+      expect(controller.state.busy, isFalse);
+      expect(controller.state.error, 'startup_failed');
+      failOnStart = false;
+      await tester.pump(const Duration(seconds: 3));
+      expect(engines, hasLength(2));
+      expect(engines.first.stops, 1);
+      expect(controller.state.status.phase, 'waiting');
+      expect(controller.state.error, isNull);
+    });
+
+    testWidgets('explicit stop cancels a pending automatic retry', (
+      tester,
+    ) async {
+      failOnStart = true;
+      await controller.configureConnection(app);
+      await controller.stop();
+      failOnStart = false;
+      await tester.pump(const Duration(seconds: 6));
+      expect(engines, hasLength(1));
+      expect(platform.saved!.enabled, isFalse);
+      expect(controller.state.config!.enabled, isFalse);
+      expect(controller.state.status.phase, 'stopped');
+    });
+
+    testWidgets('runtime failure retries without losing the enabled choice', (
+      tester,
+    ) async {
+      await controller.configureConnection(app);
+      engines.single.onStatus(
+        const ClipboardSyncStatus(
+          phase: 'error',
+          error: 'clipboard_unavailable',
+        ),
+      );
+      expect(controller.state.config!.enabled, isTrue);
+      await tester.pump(const Duration(seconds: 3));
+      expect(engines, hasLength(2));
+      expect(platform.saved!.enabled, isTrue);
+      expect(controller.state.status.phase, 'waiting');
+    });
+
+    testWidgets('pending switch saves retry without discarding user intent', (
+      tester,
+    ) async {
+      platform.saved = platform.saved!.copyWith(enabled: false);
+      await controller.configureConnection(app);
+      platform.failOnSave = true;
+      await controller.start();
+      expect(controller.state.config!.enabled, isTrue);
+      expect(controller.state.error, 'platform_failed');
+      expect(engines, isEmpty);
+      platform.failOnSave = false;
+      await tester.pump(const Duration(seconds: 3));
+      expect(platform.saved!.enabled, isTrue);
+      expect(engines, hasLength(1));
+      platform.failOnSave = true;
+      await controller.stop();
+      expect(controller.state.config!.enabled, isFalse);
+      platform.failOnSave = false;
+      await tester.pump(const Duration(seconds: 3));
+      expect(platform.saved!.enabled, isFalse);
+      expect(engines, hasLength(1));
+    });
+
+    testWidgets('stop during a switch save cannot start a late engine', (
+      tester,
+    ) async {
+      platform.saved = platform.saved!.copyWith(enabled: false);
+      await controller.configureConnection(app);
+      platform.saveGate = Completer<void>();
+      final starting = controller.start();
+      await tester.pump();
+      expect(controller.state.busy, isTrue);
+      final stopping = controller.stop();
+      platform.saveGate!.complete();
+      await Future.wait([starting, stopping]);
+      expect(engines, isEmpty);
+      expect(controller.state.config!.enabled, isFalse);
+      expect(platform.saved!.enabled, isFalse);
+    });
+
+    test('stop during initial load prevents automatic restoration', () async {
+      platform.loadGate = Completer<void>();
+      final loading = controller.configureConnection(app);
+      final stopping = controller.stop();
+      platform.loadGate!.complete();
+      await Future.wait([loading, stopping]);
+      expect(engines, isEmpty);
+      expect(controller.state.config!.enabled, isFalse);
+      expect(platform.saved!.enabled, isFalse);
+    });
+
+    test(
+      'configuration arriving during initial load uses the latest snapshot',
+      () async {
+        platform.loadGate = Completer<void>();
+        final initial = controller.configureConnection(app);
+        final latest = controller.configureConnection(
+          app.copyWith(
+            localName: 'Latest PC',
+            gotify: app.gotify.copyWith(targetDeviceIds: ['tablet']),
+          ),
+        );
+        platform.loadGate!.complete();
+        await Future.wait([initial, latest]);
+        expect(engines, hasLength(1));
+        expect(engines.single.config.name, 'Latest PC');
+        expect(engines.single.config.gotify.targetDeviceIds, ['tablet']);
+        expect(platform.saved!.enabled, isTrue);
+      },
+    );
+  });
+
   test(
     'failed automatic restart turns the saved switch off with an error',
     () async {
@@ -321,6 +644,90 @@ void main() {
     },
   );
 
+  testWidgets('Windows can turn sync off while its engine is starting', (
+    tester,
+  ) async {
+    final platform = _Platform(), app = _app();
+    final gate = Completer<void>();
+    late _Engine engine;
+    final controller = ClipboardSyncController(
+      platform,
+      android: false,
+      desktopEngineBuilder: (config, onStatus) =>
+          engine = _Engine(config, onStatus)..startGate = gate,
+    );
+    await controller.configureConnection(app);
+    final container = ProviderContainer(
+      overrides: [
+        clipboardSyncProvider.overrideWith((ref) => controller),
+        gotifyProvider.overrideWith((ref) => _Gotify()),
+      ],
+    );
+    try {
+      await tester.pumpWidget(_screen(container));
+      await tester.tap(find.byKey(const ValueKey('clipboard-sync-switch')));
+      await tester.pump();
+      final toggle = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('clipboard-sync-switch')),
+      );
+      expect(toggle.value, isTrue);
+      expect(toggle.onChanged, isNotNull);
+      expect(controller.state.busy, isTrue);
+      await tester.tap(find.byKey(const ValueKey('clipboard-sync-switch')));
+      await tester.pump();
+      expect(engine.stops, 1);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(controller.state.config!.enabled, isFalse);
+      expect(platform.saved!.enabled, isFalse);
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      await tester.pumpWidget(const SizedBox.shrink());
+      container.dispose();
+      await platform.stream.close();
+    }
+  });
+
+  testWidgets(
+    'Windows pause keeps the switch on and explains Gotify settings',
+    (tester) async {
+      final platform = _Platform(), app = _app();
+      platform.saved = ClipboardSyncConfig(
+        gotify: app.gotify,
+        name: app.localName,
+        enabled: true,
+      );
+      final controller = ClipboardSyncController(platform, android: false);
+      await controller.configureConnection(
+        app.copyWith(gotify: app.gotify.copyWith(enabled: false)),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          clipboardSyncProvider.overrideWith((ref) => controller),
+          gotifyProvider.overrideWith((ref) => _Gotify()),
+        ],
+      );
+      try {
+        await tester.pumpWidget(_screen(container));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SwitchListTile>(
+                find.byKey(const ValueKey('clipboard-sync-switch')),
+              )
+              .value,
+          isTrue,
+        );
+        expect(find.textContaining('Sync is paused'), findsWidgets);
+        expect(find.textContaining('device is locked'), findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        container.dispose();
+        await platform.stream.close();
+      }
+    },
+  );
+
   testWidgets(
     'simple switch uses Gotify targets; no pairing key or peer setup is shown',
     (tester) async {
@@ -335,17 +742,7 @@ void main() {
         ],
       );
       try {
-        await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
-            child: const MaterialApp(
-              locale: Locale('en'),
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: ClipboardSyncScreen(),
-            ),
-          ),
-        );
+        await tester.pumpWidget(_screen(container));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const ValueKey('clipboard-sync-switch')),

@@ -43,9 +43,13 @@ class ClipboardSyncScreen extends ConsumerWidget {
                 key: const ValueKey('clipboard-sync-switch'),
                 contentPadding: EdgeInsets.zero,
                 title: Text(l10n.clipboardSyncTitle),
-                subtitle: Text(_phase(l10n, state.status.phase)),
+                subtitle: Text(
+                  state.error == 'settings_invalid'
+                      ? l10n.clipboardSyncNeedsGotify
+                      : _phase(l10n, state.status.phase),
+                ),
                 value: config.enabled,
-                onChanged: busy
+                onChanged: busy && !config.enabled
                     ? null
                     : (enabled) async {
                         if (!enabled) {
@@ -99,13 +103,20 @@ class ClipboardSyncScreen extends ConsumerWidget {
               if (state.error != null || state.status.error != null) ...[
                 const SizedBox(height: 16),
                 Text(
-                  state.error == 'notification_permission'
-                      ? l10n.clipboardSyncNotification
-                      : l10n.clipboardSyncError(
-                          state.error ?? state.status.error!,
-                        ),
+                  switch (state.error) {
+                    'notification_permission' => l10n.clipboardSyncNotification,
+                    'connection_changed' => l10n.clipboardSyncConnectionChanged,
+                    'settings_invalid' => l10n.clipboardSyncNeedsGotify,
+                    _ => l10n.clipboardSyncError(
+                      state.error ?? state.status.error!,
+                    ),
+                  },
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+              ],
+              if (Platform.isWindows) ...[
+                const SizedBox(height: 16),
+                Text(l10n.clipboardSyncWindowsRemembered),
               ],
             ],
           ),

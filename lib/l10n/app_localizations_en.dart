@@ -1576,6 +1576,18 @@ class AppLocalizationsEn extends AppLocalizations {
       'Using the existing Gotify receiving-device setting:';
 
   @override
+  String get clipboardSyncWindowsRemembered =>
+      'Windows remembers this switch across restarts. Connection failures and receiving-device changes do not turn it off; synchronization resumes while RemoteSend is running.';
+
+  @override
+  String get clipboardSyncConnectionChanged =>
+      'The Gotify server, credentials, or device identity changed. Turn sync on again to confirm the new connection.';
+
+  @override
+  String get clipboardSyncNeedsGotify =>
+      'Sync is paused. Enable Gotify and check its connection settings; your sync choice is retained.';
+
+  @override
   String get rootClipboardTitle => 'Root clipboard diagnostics';
 
   @override

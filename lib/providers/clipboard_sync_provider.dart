@@ -86,9 +86,242 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
   bool _initializing = false;
   int _operation = 0;
   AppConfig? _app;
+  late Future<void> _desktopQueue = Future<void>.value();
+  late Future<void> _desktopShutdown = Future<void>.value();
+  Timer? _desktopRetry;
+  bool _desktopLoaded = false,
+      _desktopNeedsSave = false,
+      _desktopStopPending = false;
+
+  // On Windows enabled is the user's durable choice, not engine health. Keep
+  // native Android service ownership/permission behavior separate below.
+  Future<void> _enqueueDesktop(Future<void> Function() action) {
+    _desktopQueue = _desktopQueue
+        .then((_) async {
+          if (mounted) await action();
+        })
+        .catchError((Object _) {
+          if (!mounted) return;
+          state = state.copyWith(busy: false, error: 'platform_failed');
+          _scheduleDesktopRetry();
+        });
+    return _desktopQueue;
+  }
+
+  bool _sameDesktopSession(ClipboardSyncConfig config, AppConfig app) =>
+      gotifyTextIdentity(config.gotify) == gotifyTextIdentity(app.gotify) &&
+      config.gotify.enabled == app.gotify.enabled &&
+      _sameDesktopTargets(
+        config.gotify.targetDeviceIds,
+        app.gotify.targetDeviceIds,
+      ) &&
+      config.name == app.localName;
+
+  bool _sameDesktopTargets(List<String> a, List<String> b) {
+    final targets = a.toSet();
+    return targets.length == b.toSet().length && targets.containsAll(b);
+  }
+
+  void _retireDesktopEngine() {
+    final engine = _engine;
+    _engine = null; // Fence late callbacks before beginning asynchronous stop.
+    if (engine == null) return;
+    // stop() immediately closes the engine's generation, so a changed target
+    // or identity cannot keep sending while it waits for the operation queue.
+    final stopped = engine.stop(report: false).catchError((Object _) {});
+    _desktopShutdown = _desktopShutdown.then((_) => stopped);
+  }
+
+  void _scheduleDesktopRetry() {
+    if (!mounted || _desktopRetry?.isActive == true) return;
+    final token = _operation;
+    _desktopRetry = Timer(const Duration(seconds: 3), () {
+      _desktopRetry = null;
+      if (!mounted || token != _operation) return;
+      unawaited(
+        _enqueueDesktop(() async {
+          if (token != _operation) return;
+          if (state.status.phase == 'error' ||
+              state.status.phase == 'stopped') {
+            _retireDesktopEngine();
+          }
+          await _configureDesktop();
+        }),
+      );
+    });
+  }
+
+  Future<bool> _saveDesktop(ClipboardSyncConfig config) async {
+    _desktopNeedsSave = true;
+    try {
+      await platform.save(config);
+      _desktopNeedsSave = false;
+      return true;
+    } catch (_) {
+      if (mounted) {
+        state = state.copyWith(busy: false, error: 'platform_failed');
+        _scheduleDesktopRetry();
+      }
+      return false;
+    }
+  }
+
+  Future<void> _configureDesktop() async {
+    await _desktopShutdown;
+    if (!mounted) return;
+    ClipboardSyncConfig? saved = state.config;
+    if (!_desktopLoaded) {
+      try {
+        saved = await platform.load();
+        if (!mounted) return;
+        _desktopLoaded = true;
+      } catch (_) {
+        if (!mounted) return;
+        state = ClipboardSyncUiState(
+          loaded: true,
+          config: ClipboardSyncConfig(
+            gotify: _app!.gotify,
+            name: _app!.localName,
+          ),
+          error: 'platform_failed',
+          status: const ClipboardSyncStatus(phase: 'error'),
+        );
+        _scheduleDesktopRetry();
+        return; // Never overwrite a vault we failed to read with enabled=false.
+      }
+    }
+    final app = _app!;
+    final identityChanged =
+        saved != null &&
+        gotifyTextIdentity(saved.gotify) != gotifyTextIdentity(app.gotify);
+    final config =
+        (saved ?? ClipboardSyncConfig(gotify: app.gotify, name: app.localName))
+            .copyWith(
+              gotify: app.gotify,
+              name: app.localName,
+              // New credentials/server/device identity still require explicit consent.
+              enabled: saved?.enabled == true && !identityChanged,
+            );
+    if (saved != null && !_sameDesktopSession(saved, app)) {
+      _retireDesktopEngine();
+    }
+    final needsSave =
+        _desktopNeedsSave ||
+        saved != null &&
+            (saved.gotify != config.gotify ||
+                saved.name != config.name ||
+                saved.enabled != config.enabled);
+    state = ClipboardSyncUiState(
+      loaded: true,
+      config: config,
+      status: _engine != null ? state.status : const ClipboardSyncStatus(),
+      error: identityChanged && saved.enabled ? 'connection_changed' : null,
+    );
+    if (needsSave && !await _saveDesktop(config)) return;
+    if (!mounted || !_sameDesktopSession(config, _app!)) return;
+    if (config.enabled) await _startDesktop(persist: false);
+  }
+
+  Future<void> _startDesktop({bool persist = true}) async {
+    if (_desktopStopPending) return;
+    final token = _operation;
+    _desktopRetry?.cancel();
+    _desktopRetry = null;
+    if (!_desktopLoaded) {
+      await _configureDesktop();
+      if (!_desktopLoaded || !mounted) return;
+    }
+    final config = state.config;
+    if (config == null) return;
+    if (!config.valid) {
+      state = state.copyWith(
+        busy: false,
+        error: 'settings_invalid',
+        status: const ClipboardSyncStatus(phase: 'paused'),
+      );
+      return;
+    }
+    if (_engine != null) return;
+    final enabled = config.copyWith(enabled: true);
+    state = state.copyWith(config: enabled, busy: true, clearError: true);
+    if ((persist || _desktopNeedsSave) && !await _saveDesktop(enabled)) return;
+    await _desktopShutdown;
+    if (!mounted) return;
+    if (_desktopStopPending ||
+        token != _operation ||
+        !_sameDesktopSession(enabled, _app!)) {
+      state = state.copyWith(busy: false);
+      return;
+    }
+    try {
+      late final ClipboardSyncEngine engine;
+      void onStatus(ClipboardSyncStatus status) {
+        if (!mounted || !identical(_engine, engine)) return;
+        state = state.copyWith(status: status, clearError: true);
+        if (status.phase == 'error' || status.phase == 'stopped') {
+          _scheduleDesktopRetry();
+        }
+      }
+
+      engine =
+          _desktopEngineBuilder?.call(enabled, onStatus) ??
+          ClipboardSyncEngine(
+            config: enabled,
+            clipboard: PlatformSyncClipboard(
+              locale: () => _app?.locale ?? 'system',
+            ),
+            onStatus: onStatus,
+          );
+      _engine = engine;
+      state = state.copyWith(
+        status: const ClipboardSyncStatus(phase: 'connecting'),
+      );
+      await engine.start();
+      if (mounted) state = state.copyWith(busy: false);
+    } catch (_) {
+      _retireDesktopEngine();
+      if (!mounted) return;
+      state = state.copyWith(
+        busy: false,
+        error: 'startup_failed',
+        status: const ClipboardSyncStatus(
+          phase: 'error',
+          error: 'startup_failed',
+        ),
+      );
+      _scheduleDesktopRetry();
+    }
+  }
+
+  Future<void> _stopDesktop() async {
+    // A start may have been queued before the stop request reached us.
+    _retireDesktopEngine();
+    await _desktopShutdown;
+    if (!mounted) return;
+    final config =
+        (state.config ??
+                ClipboardSyncConfig(
+                  gotify: _app!.gotify,
+                  name: _app!.localName,
+                ))
+            .copyWith(enabled: false);
+    _desktopLoaded = true;
+    state = ClipboardSyncUiState(loaded: true, config: config, busy: true);
+    if (await _saveDesktop(config) && mounted) {
+      state = state.copyWith(busy: false, clearError: true);
+    }
+  }
 
   Future<void> configureConnection(AppConfig app) async {
     _app = app;
+    if (!_android) {
+      if (state.config != null && !_sameDesktopSession(state.config!, app)) {
+        ++_operation;
+        _desktopRetry?.cancel();
+        _retireDesktopEngine();
+      }
+      return _enqueueDesktop(_configureDesktop);
+    }
     if (!state.loaded) {
       if (_initializing) return;
       _initializing = true;
@@ -242,7 +475,11 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
     }
   }
 
-  Future<void> start() => _start();
+  Future<void> start() {
+    if (_android) return _start();
+    _desktopStopPending = false;
+    return _enqueueDesktop(() => _startDesktop());
+  }
 
   Future<void> _start({bool restoring = false}) async {
     if ((state.busy && !restoring) || state.config?.enabled == true) return;
@@ -307,6 +544,13 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
   }
 
   Future<void> stop({bool force = false}) async {
+    if (!_android) {
+      _desktopStopPending = true;
+      ++_operation;
+      _desktopRetry?.cancel();
+      _retireDesktopEngine();
+      return _enqueueDesktop(_stopDesktop);
+    }
     if (state.busy && state.config?.enabled != true && !force) return;
     ++_operation;
     state = state.copyWith(busy: true, clearError: true);
@@ -337,6 +581,7 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
   @override
   void dispose() {
     ++_operation;
+    _desktopRetry?.cancel();
     unawaited(_status?.cancel());
     final engine = _engine;
     _engine = null;

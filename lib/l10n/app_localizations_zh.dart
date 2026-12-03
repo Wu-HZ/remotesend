@@ -1507,6 +1507,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clipboardSyncUsesGotifyTargets => '沿用 Gotify 中现有的接收设备设置：';
 
   @override
+  String get clipboardSyncWindowsRemembered =>
+      'Windows 会记住此开关并在重启软件后恢复。连接失败、调整接收设备不会关闭它；软件运行时会自动尝试恢复同步。';
+
+  @override
+  String get clipboardSyncConnectionChanged =>
+      'Gotify 服务器、凭据或设备身份已改变。请重新开启同步，确认使用新的连接。';
+
+  @override
+  String get clipboardSyncNeedsGotify =>
+      '同步已暂停。请启用 Gotify 并检查连接设置；剪贴板同步开关的选择会保留。';
+
+  @override
   String get rootClipboardTitle => 'Root 剪贴板诊断';
 
   @override
