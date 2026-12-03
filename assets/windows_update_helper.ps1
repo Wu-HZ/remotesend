@@ -4,19 +4,57 @@
   [Parameter(Mandatory=$true)][string]$Version,
   [Parameter(Mandatory=$true)][int]$ProcessIdToWait,
   [Parameter(Mandatory=$true)][string]$StatusFile,
+  [string]$LaunchToken = '',
+  [string]$HandoffFile = '',
   [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $backup = Join-Path $StageDir 'backup'
+$cancelFile = Join-Path $StageDir 'cancel-update'
+$logFile = [IO.Path]::ChangeExtension($StatusFile, '.log')
 $copied = New-Object 'System.Collections.Generic.List[string]'
 $wasStopped = $false
+$started = $null
+
+function Write-UpdateLog([string]$message) {
+  try {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($logFile)) | Out-Null
+    if ([IO.File]::Exists($logFile) -and (Get-Item -LiteralPath $logFile).Length -gt 1048576) {
+      Move-Item -LiteralPath $logFile -Destination ($logFile + '.previous') -Force
+    }
+    $line = '{0:o} version={1} helper={2} launch={3} {4}' -f [DateTime]::UtcNow, $Version, $PID, $LaunchToken, $message
+    [IO.File]::AppendAllText($logFile, $line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+  } catch { # Logging must not replace the actual update result.
+  }
+}
+
+function Write-AtomicJson([string]$path, [string]$json) {
+  [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+  $temporary = $path + '.' + $PID + '.tmp'
+  [IO.File]::WriteAllText($temporary, $json, (New-Object System.Text.UTF8Encoding($false)))
+  # A reader (including the freshly started app) can briefly hold a Windows
+  # handle without FILE_SHARE_DELETE. Retry publishing instead of treating a
+  # status-file sharing race as an installation failure and rolling back.
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    try {
+      Move-Item -LiteralPath $temporary -Destination $path -Force
+      return
+    } catch {
+      if ($attempt -eq 39) { throw }
+      Start-Sleep -Milliseconds 25
+    }
+  }
+}
 
 function Write-UpdateStatus([string]$state, [string]$message) {
-  $statusDir = [IO.Path]::GetDirectoryName($StatusFile)
-  [IO.Directory]::CreateDirectory($statusDir) | Out-Null
-  $json = @{ status = $state; version = $Version; message = $message } | ConvertTo-Json -Compress
-  [IO.File]::WriteAllText($StatusFile, $json, (New-Object System.Text.UTF8Encoding($false)))
+  Write-UpdateLog ($state + ': ' + $message)
+  $json = @{
+    status = $state; version = $Version; message = $message
+    launchToken = $LaunchToken; helperPid = $PID
+  } | ConvertTo-Json -Compress
+  Write-AtomicJson $StatusFile $json
+  if ($HandoffFile) { Write-AtomicJson $HandoffFile $json }
 }
 
 function Assert-OrdinaryPath([string]$path) {
@@ -33,7 +71,16 @@ function Assert-OrdinaryPath([string]$path) {
   }
 }
 
+function Restart-OriginalApp {
+  if ([IO.File]::Exists((Join-Path $InstallDir 'remote_send.exe'))) {
+    $restored = Start-Process -FilePath (Join-Path $InstallDir 'remote_send.exe') -WorkingDirectory $InstallDir -PassThru
+    Write-UpdateLog ('original-app-restarted pid=' + $restored.Id)
+  }
+}
+
 try {
+  Write-UpdateLog 'helper-started'
+  if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw '更新版本格式无效' }
   if (-not [IO.Directory]::Exists($InstallDir) -or -not [IO.Directory]::Exists($StageDir)) {
     throw '安装目录或已下载的更新不存在'
   }
@@ -45,10 +92,9 @@ try {
     throw '更新包内的程序版本与清单不一致'
   }
   [string[]]$files = Get-Content -LiteralPath (Join-Path $StageDir 'files.json') -Raw | ConvertFrom-Json
-  if ($files.Count -eq 0 -or $files -notcontains 'remote_send.exe') {
-    throw '更新文件列表无效'
-  }
+  if ($files.Count -eq 0 -or $files -notcontains 'remote_send.exe') { throw '更新文件列表无效' }
   $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  Assert-OrdinaryPath $InstallDir
   foreach ($relative in $files) {
     if ($relative -isnot [string] -or -not $seen.Add($relative) -or
         $relative.StartsWith('/') -or $relative.Contains('\') -or
@@ -60,14 +106,18 @@ try {
     if (-not [IO.File]::Exists((Join-Path $source $relative.Replace('/','\')))) {
       throw '已解压的更新文件不完整'
     }
+    Assert-OrdinaryPath (Join-Path $InstallDir $relative.Replace('/','\'))
   }
-  Assert-OrdinaryPath $InstallDir
   if ($ValidateOnly) {
     Write-UpdateStatus 'validated' '更新包和安装目录有效；未修改程序'
     exit 0
   }
-  Write-UpdateStatus 'waiting' '正在等待程序退出'
+  Write-UpdateStatus 'waiting' '更新助手已接管，正在等待程序退出'
   for ($attempt = 0; $attempt -lt 180; $attempt++) {
+    if ([IO.File]::Exists($cancelFile)) {
+      Write-UpdateStatus 'cancelled' '已取消更新，未修改程序'
+      exit 0
+    }
     if (-not (Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue)) {
       $wasStopped = $true
       break
@@ -75,7 +125,11 @@ try {
     Start-Sleep -Milliseconds 500
   }
   if (-not $wasStopped) { throw '程序未在规定时间内退出，未安装更新' }
-  # Avoid modifying an installation still in use by another RemoteSend instance.
+  if ([IO.File]::Exists($cancelFile)) {
+    Restart-OriginalApp
+    Write-UpdateStatus 'cancelled' '已取消更新并恢复原程序'
+    exit 0
+  }
   foreach ($process in @(Get-CimInstance Win32_Process -Filter "name='remote_send.exe'")) {
     if ($process.ExecutablePath -and [IO.Path]::GetFullPath($process.ExecutablePath) -eq
         [IO.Path]::GetFullPath((Join-Path $InstallDir 'remote_send.exe'))) {
@@ -99,33 +153,42 @@ try {
     $from = Join-Path $source $windowsPath
     $to = Join-Path $InstallDir $windowsPath
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)) | Out-Null
+    $copied.Add($relative) # Also roll back a copy that partially writes then fails.
     [IO.File]::Copy($from, $to, $true)
-    $copied.Add($relative)
   }
   $started = Start-Process -FilePath (Join-Path $InstallDir 'remote_send.exe') -WorkingDirectory $InstallDir -PassThru
+  Write-UpdateLog ('new-app-started pid=' + $started.Id)
   Start-Sleep -Seconds 4
   $started.Refresh()
-  if ($started.HasExited) { throw '新版本未能启动，已恢复旧版本' }
+  if ($started.HasExited) { throw '新版本未能启动，正在恢复旧版本' }
   Write-UpdateStatus 'completed' '更新已安装并启动'
-  [IO.Directory]::Delete($StageDir, $true)
+  # Antivirus or a locked staging file can prevent cleanup. This is not an
+  # installation failure and must never roll back a healthy, running new app.
+  try { [IO.Directory]::Delete($StageDir, $true) }
+  catch { Write-UpdateLog ('cleanup-warning: ' + $_.Exception.Message) }
 } catch {
   $failure = $_.Exception.Message
+  Write-UpdateLog ('update-error: ' + $failure + ' location=' + $_.ScriptStackTrace)
   try {
+    if ($null -ne $started) {
+      $started.Refresh()
+      if (-not $started.HasExited) {
+        Stop-Process -Id $started.Id -Force
+        $started.WaitForExit(5000) | Out-Null
+      }
+    }
     for ($i = $copied.Count - 1; $i -ge 0; $i--) {
       $relative = $copied[$i].Replace('/','\')
       $to = Join-Path $InstallDir $relative
       $previous = Join-Path $backup $relative
-      if ([IO.File]::Exists($previous)) {
-        [IO.File]::Copy($previous, $to, $true)
-      } elseif ([IO.File]::Exists($to)) {
-        [IO.File]::Delete($to)
-      }
+      if ([IO.File]::Exists($previous)) { [IO.File]::Copy($previous, $to, $true) }
+      elseif ([IO.File]::Exists($to)) { [IO.File]::Delete($to) }
     }
-    if ($wasStopped -and [IO.File]::Exists((Join-Path $InstallDir 'remote_send.exe'))) {
-      Start-Process -FilePath (Join-Path $InstallDir 'remote_send.exe') -WorkingDirectory $InstallDir | Out-Null
-    }
+    if ($wasStopped) { Restart-OriginalApp }
+    Write-UpdateLog 'rollback-completed'
   } catch {
     $failure = "$failure；自动回滚失败，请从备份恢复：$backup"
+    Write-UpdateLog ('rollback-error: ' + $_.Exception.Message)
   }
   Write-UpdateStatus 'failed' $failure
   exit 1

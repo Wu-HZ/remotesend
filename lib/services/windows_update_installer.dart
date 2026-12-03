@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 
 import 'windows_update_manifest.dart';
 import 'windows_update_service.dart';
@@ -17,7 +18,11 @@ class WindowsUpdateStage {
 }
 
 class WindowsUpdateInstaller {
-  const WindowsUpdateInstaller();
+  const WindowsUpdateInstaller({
+    this.handoffTimeout = const Duration(seconds: 15),
+  });
+
+  final Duration handoffTimeout;
 
   static const _maxExpandedBytes = 512 * 1024 * 1024;
   static const _maxEntries = 4096;
@@ -158,9 +163,8 @@ class WindowsUpdateInstaller {
     }
   }
 
-  /// Spawn an updater outside the running app. The caller must then ask the
-  /// user to close this app; the helper waits for the process to exit before
-  /// touching any DLL or the executable. No user data is in [stage.files].
+  /// Return only after the real, detached helper has validated the stage and
+  /// acknowledged this launch. The caller MUST keep the app alive on failure.
   Future<void> launch({
     required WindowsUpdateStage stage,
     required WindowsUpdateManifest manifest,
@@ -171,22 +175,38 @@ class WindowsUpdateInstaller {
     if (!Platform.isWindows) {
       throw UnsupportedError('Windows updater is Windows-only');
     }
-    final script = await rootBundle.loadString(
-      'assets/windows_update_helper.ps1',
-    );
-    final scriptFile = File(p.join(stage.directory.path, 'apply-update.ps1'));
-    await scriptFile.writeAsString(script, flush: true);
     final installerPath = p.normalize(p.absolute(installDirectory));
     if (p.equals(installerPath, stage.directory.path) ||
         !stage.files.contains('remote_send.exe')) {
       throw const WindowsUpdateException('更新目录无效');
     }
     await ensureWritableInstallDirectory(installerPath, currentPid);
-    await Process.start('powershell.exe', [
+    final script = await rootBundle.loadString(
+      'assets/windows_update_helper.ps1',
+    );
+    final scriptFile = File(p.join(stage.directory.path, 'apply-update.ps1'));
+    // rootBundle's UTF-8 decoder removes the source BOM. Windows PowerShell
+    // 5.1 otherwise reads Chinese strings as ANSI and can fail before try/catch.
+    await scriptFile.writeAsBytes([
+      0xef,
+      0xbb,
+      0xbf,
+      ...utf8.encode(script.replaceFirst(RegExp(r'^\uFEFF'), '')),
+    ], flush: true);
+    final cancellation = File(p.join(stage.directory.path, 'cancel-update'));
+    if (await cancellation.exists()) await cancellation.delete();
+    final token = const Uuid().v4();
+    final preflight = File(
+      p.join(stage.directory.path, 'preflight-status.json'),
+    );
+    final handoff = File(p.join(stage.directory.path, 'handoff-$token.json'));
+    final args = [
       '-NoProfile',
       '-NonInteractive',
       '-ExecutionPolicy',
       'Bypass',
+      '-WindowStyle',
+      'Hidden',
       '-File',
       scriptFile.path,
       '-InstallDir',
@@ -197,8 +217,200 @@ class WindowsUpdateInstaller {
       manifest.version,
       '-ProcessIdToWait',
       '$currentPid',
-      '-StatusFile',
-      statusFile,
-    ], mode: ProcessStartMode.detached);
+      '-LaunchToken',
+      token,
+    ];
+    int? helperPid;
+    try {
+      // Execute the exact file we wrote, not the BOM-bearing source asset.
+      final validation = await Process.run('powershell.exe', [
+        ...args,
+        '-StatusFile',
+        preflight.path,
+        '-ValidateOnly',
+      ]).timeout(handoffTimeout);
+      final validated = await _launchStatus(preflight);
+      if (validation.exitCode != 0 ||
+          validated?['status'] != 'validated' ||
+          validated?['launchToken'] != token ||
+          validated?['version'] != manifest.version) {
+        await _writeLaunchDiagnostic(
+          stage,
+          '${validation.stdout}\n${validation.stderr}',
+        );
+        throw const WindowsUpdateException(
+          '更新助手校验失败，软件未退出；请查看暂存目录中的 launch-error.log',
+        );
+      }
+      helperPid = await _spawnHelper(stage, {
+        'InstallDir': installerPath,
+        'StageDir': stage.directory.path,
+        'Version': manifest.version,
+        'ProcessIdToWait': '$currentPid',
+        'LaunchToken': token,
+        'StatusFile': statusFile,
+        'HandoffFile': handoff.path,
+      });
+      final deadline = DateTime.now().add(handoffTimeout);
+      while (DateTime.now().isBefore(deadline)) {
+        final status = await _launchStatus(handoff);
+        if (status?['launchToken'] == token &&
+            status?['version'] == manifest.version &&
+            status?['helperPid'] == helperPid) {
+          if (status?['status'] == 'waiting') return;
+          if (status?['status'] == 'failed' ||
+              status?['status'] == 'cancelled') {
+            throw WindowsUpdateException(
+              '更新助手未能接管，软件未退出：${status?['message']}',
+            );
+          }
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await _writeLaunchDiagnostic(
+        stage,
+        'handoff-timeout expected-helper=$helperPid status=${await _launchStatus(handoff)}',
+      );
+      throw const WindowsUpdateException(
+        '更新助手未确认接管，软件未退出；请检查 PowerShell 或安全软件限制',
+      );
+    } catch (error) {
+      try {
+        await cancelLaunch(stage);
+      } catch (_) {
+        /* Still kill our helper. */
+      }
+      // This helper belongs to this attempt; our app has not exited, so it
+      // cannot yet be applying files. Do not leave a hidden pending installer.
+      if (helperPid != null) Process.killPid(helperPid);
+      await _writeLaunchDiagnostic(stage, '$error');
+      if (error is WindowsUpdateException) rethrow;
+      throw const WindowsUpdateException(
+        '无法启动或校验更新助手，软件未退出；请查看 launch-error.log',
+      );
+    }
+  }
+
+  static String _psLiteral(String text) => "'${text.replaceAll("'", "''")}'";
+
+  Future<int> _spawnHelper(
+    WindowsUpdateStage stage,
+    Map<String, String> parameters,
+  ) async {
+    // On Windows PowerShell 5.1 a process created with DETACHED_PROCESS can
+    // exit before executing any script (no valid console handles). A normal,
+    // short-lived bootstrap creates an independent hidden console. Keep child
+    // arguments in a private UTF-8 request file instead of nesting long encoded
+    // commands. Only two quoted file paths cross the Windows command line.
+    final request = File(p.join(stage.directory.path, 'launch-request.json'));
+    await request.writeAsString(jsonEncode(parameters), flush: true);
+    final entry = File(p.join(stage.directory.path, 'start-update.ps1'));
+    const wrapper = r'''
+param([Parameter(Mandatory=$true)][string]$RequestFile)
+$ErrorActionPreference = 'Stop'
+$request = [IO.File]::ReadAllText($RequestFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$parameters = @{}
+foreach ($key in @('InstallDir','StageDir','Version','ProcessIdToWait','LaunchToken','StatusFile','HandoffFile')) {
+  $parameters[$key] = $request.$key
+}
+& (Join-Path $PSScriptRoot 'apply-update.ps1') @parameters
+''';
+    await entry.writeAsBytes([
+      0xef,
+      0xbb,
+      0xbf,
+      ...utf8.encode(wrapper),
+    ], flush: true);
+    final powershell = p.join(
+      Platform.environment['SystemRoot'] ?? r'C:\Windows',
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    final bootstrap =
+        '\$child = Start-Process -FilePath ${_psLiteral(powershell)} '
+        '-ArgumentList @(${['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', '"${entry.path}"', '-RequestFile', '"${request.path}"'].map(_psLiteral).join(',')}) '
+        '-WindowStyle Hidden -PassThru; '
+        '[Console]::Out.WriteLine(\$child.Id)';
+    final bootstrapFile = File(
+      p.join(stage.directory.path, 'spawn-update.ps1'),
+    );
+    await bootstrapFile.writeAsBytes([
+      0xef,
+      0xbb,
+      0xbf,
+      ...utf8.encode(bootstrap),
+    ], flush: true);
+    final process = await Process.start(powershell, [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      bootstrapFile.path,
+    ]);
+    final errors = StringBuffer();
+    final errorSubscription = process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen((text) {
+          if (errors.length < 16384) errors.write(text);
+        });
+    try {
+      await process.stdin.close();
+      // Do not await stdout EOF: a ShellExecute descendant may inherit an
+      // unused pipe handle even after the bootstrap itself has exited.
+      final line = await process.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter())
+          .first
+          .timeout(handoffTimeout);
+      final helperPid = int.tryParse(line.trim());
+      if (helperPid == null || helperPid <= 0) {
+        throw const WindowsUpdateException('更新助手启动引导失败，软件未退出');
+      }
+      return helperPid;
+    } catch (_) {
+      process.kill();
+      await _writeLaunchDiagnostic(stage, errors.toString());
+      rethrow;
+    } finally {
+      await errorSubscription.cancel();
+    }
+  }
+
+  static Future<Map<String, dynamic>?> _launchStatus(File file) async {
+    try {
+      final json = jsonDecode(await file.readAsString());
+      return json is Map<String, dynamic> ? json : null;
+    } catch (_) {
+      return null; // The helper may still be atomically publishing this file.
+    }
+  }
+
+  static Future<void> _writeLaunchDiagnostic(
+    WindowsUpdateStage stage,
+    String message,
+  ) async {
+    try {
+      await File(
+        p.join(stage.directory.path, 'launch-error.log'),
+      ).writeAsString(
+        '${DateTime.now().toIso8601String()} $message\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      /* Do not hide the original launch failure. */
+    }
+  }
+
+  Future<void> cancelLaunch(WindowsUpdateStage stage) async {
+    if (!await stage.directory.exists()) return;
+    await File(
+      p.join(stage.directory.path, 'cancel-update'),
+    ).writeAsString('cancel', flush: true);
   }
 }

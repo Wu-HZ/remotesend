@@ -139,6 +139,11 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
           installResult: (decoded['message'] ?? '更新安装失败').toString(),
           installFailed: true,
         );
+      } else if (decoded['status'] == 'cancelled') {
+        state = state.copyWith(
+          installResult: (decoded['message'] ?? '已取消更新，未修改程序').toString(),
+          installFailed: false,
+        );
       } else if (decoded['status'] == 'completed' &&
           WindowsUpdateManifest.compareVersions(reported, installedVersion) <=
               0) {
@@ -295,6 +300,10 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
       state = state.copyWith(message: '请先完成文件传输，再安装更新');
       return false;
     }
+    state = state.copyWith(
+      phase: WindowsUpdatePhase.installing,
+      message: '正在校验更新助手，软件仍在运行',
+    );
     try {
       final root = await _service.cacheDirectory();
       await root.create(recursive: true);
@@ -306,17 +315,34 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
         statusFile: p.join(root.path, 'update-status.json'),
       );
       if (!mounted) return false;
-      state = state.copyWith(
-        phase: WindowsUpdatePhase.installing,
-        message: '程序即将退出并安装更新',
-      );
+      // A transfer can arrive through the local API while preflight/handoff
+      // is in progress. Cancel the waiting helper instead of closing on it.
+      final uploadsNow = _ref.read(uploadQueueProvider);
+      final downloadsNow = _ref.read(downloadStateProvider);
+      if (uploadsNow.isProcessing ||
+          uploadsNow.pendingCount > 0 ||
+          downloadsNow.isDownloading ||
+          downloadsNow.pendingCount > 0) {
+        await _installer.cancelLaunch(_stage!);
+        state = state.copyWith(
+          phase: WindowsUpdatePhase.ready,
+          message: '请先完成文件传输，再安装更新',
+        );
+        return false;
+      }
+      state = state.copyWith(message: '更新助手已接管，程序即将退出并安装更新');
       await windowManager.destroy();
       return true;
     } catch (error) {
+      try {
+        await _installer.cancelLaunch(_stage!);
+      } catch (_) {
+        /* Retain the launch error. */
+      }
       if (!mounted) return false;
       state = state.copyWith(
         phase: WindowsUpdatePhase.failed,
-        message: '无法启动更新程序：$error',
+        message: '无法启动更新程序，软件未退出：$error',
       );
       return false;
     }

@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,6 +67,8 @@ class _Service extends WindowsUpdateService {
 }
 
 class _Uploads extends UploadQueueNotifier {
+  void clear() => state = const UploadQueueState();
+
   _Uploads(Ref ref) : super(ref.read(webDavFilesServiceProvider), ref) {
     state = const UploadQueueState(
       items: [
@@ -76,6 +81,32 @@ class _Uploads extends UploadQueueNotifier {
         ),
       ],
     );
+  }
+}
+
+class _HandoffInstaller extends _Installer {
+  _HandoffInstaller(super.root, {this.gate, this.onLaunch, this.failure});
+  final Completer<void>? gate;
+  final void Function()? onLaunch;
+  final WindowsUpdateException? failure;
+  int launches = 0, cancellations = 0;
+  @override
+  Future<void> launch({
+    required WindowsUpdateStage stage,
+    required WindowsUpdateManifest manifest,
+    required String installDirectory,
+    required int currentPid,
+    required String statusFile,
+  }) async {
+    launches++;
+    onLaunch?.call();
+    await gate?.future;
+    if (failure != null) throw failure!;
+  }
+
+  @override
+  Future<void> cancelLaunch(WindowsUpdateStage stage) async {
+    cancellations++;
   }
 }
 
@@ -97,6 +128,7 @@ class _Installer extends WindowsUpdateInstaller {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
   late ProviderContainer container;
   late _Service service;
@@ -247,6 +279,160 @@ void main() {
     } finally {
       busyContainer.dispose();
     }
+  });
+
+  group('installation requires acknowledged handoff', () {
+    int destroys = 0;
+    bool failDestroy = false;
+    setUp(() {
+      destroys = 0;
+      failDestroy = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('window_manager'), (
+            call,
+          ) async {
+            if (call.method == 'destroy') {
+              destroys++;
+              if (failDestroy) {
+                throw PlatformException(code: 'test_destroy_failed');
+              }
+            }
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('window_manager'),
+            null,
+          );
+    });
+
+    ProviderContainer withInstaller(
+      _HandoffInstaller installer, {
+      bool queueTransfer = false,
+    }) => ProviderContainer(
+      overrides: [
+        configProvider.overrideWith((ref) => _Config(autoDownload: true)),
+        windowsUpdateServiceProvider.overrideWithValue(service),
+        windowsUpdateInstallerProvider.overrideWithValue(installer),
+        if (queueTransfer)
+          uploadQueueProvider.overrideWith((ref) => _Uploads(ref)),
+      ],
+    );
+
+    test('a failed helper never destroys the application', () async {
+      final installer = _HandoffInstaller(
+        root,
+        failure: const WindowsUpdateException('helper failed before handoff'),
+      );
+      final local = withInstaller(installer);
+      try {
+        final notifier = local.read(windowsUpdateProvider.notifier);
+        await notifier.check();
+        expect(await notifier.install(), isFalse);
+        expect(destroys, 0);
+        expect(installer.cancellations, 1);
+        expect(local.read(windowsUpdateProvider).message, contains('软件未退出'));
+      } finally {
+        local.dispose();
+      }
+    });
+
+    test(
+      'only an acknowledged helper permits exit; double clicks do not relaunch',
+      () async {
+        final gate = Completer<void>();
+        final launched = Completer<void>();
+        final installer = _HandoffInstaller(
+          root,
+          gate: gate,
+          onLaunch: launched.complete,
+        );
+        final local = withInstaller(installer);
+        try {
+          final notifier = local.read(windowsUpdateProvider.notifier);
+          await notifier.check();
+          final installing = notifier.install();
+          await launched.future;
+          expect(installer.launches, 1);
+          expect(destroys, 0);
+          expect(await notifier.install(), isFalse);
+          expect(installer.launches, 1);
+          gate.complete();
+          expect(await installing, isTrue);
+          expect(destroys, 1);
+        } finally {
+          if (!gate.isCompleted) gate.complete();
+          local.dispose();
+        }
+      },
+    );
+
+    test(
+      'a transfer arriving during handoff cancels the helper and prevents exit',
+      () async {
+        late ProviderContainer local;
+        final installer = _HandoffInstaller(
+          root,
+          onLaunch: () {
+            // Recreate the queue with a new pending upload after the initial idle check.
+            local.invalidate(uploadQueueProvider);
+            local.read(uploadQueueProvider);
+          },
+        );
+        local = withInstaller(installer, queueTransfer: true);
+        try {
+          final queue = local.read(uploadQueueProvider.notifier) as _Uploads;
+          queue.clear();
+          final notifier = local.read(windowsUpdateProvider.notifier);
+          await notifier.check();
+          expect(await notifier.install(), isFalse);
+          expect(installer.launches, 1);
+          expect(installer.cancellations, 1);
+          expect(destroys, 0);
+          expect(
+            local.read(windowsUpdateProvider).phase,
+            WindowsUpdatePhase.ready,
+          );
+        } finally {
+          local.dispose();
+        }
+      },
+    );
+
+    test('a failed window close cancels the waiting helper', () async {
+      failDestroy = true;
+      final installer = _HandoffInstaller(root);
+      final local = withInstaller(installer);
+      try {
+        final notifier = local.read(windowsUpdateProvider.notifier);
+        await notifier.check();
+        expect(await notifier.install(), isFalse);
+        expect(destroys, 1);
+        expect(installer.cancellations, 1);
+        expect(
+          local.read(windowsUpdateProvider).phase,
+          WindowsUpdatePhase.failed,
+        );
+      } finally {
+        local.dispose();
+      }
+    });
+  });
+
+  test('cancelled handoff is a nonfatal final result', () async {
+    await File(
+      '${root.path}${Platform.pathSeparator}update-status.json',
+    ).writeAsString(
+      '{"status":"cancelled","version":"1.2.0.7","message":"cancelled safely"}',
+    );
+    await container.read(windowsUpdateProvider.notifier).check();
+    expect(
+      container.read(windowsUpdateProvider).installResult,
+      'cancelled safely',
+    );
+    expect(container.read(windowsUpdateProvider).installFailed, isFalse);
   });
 
   test('check failure is nonfatal and visible', () async {
