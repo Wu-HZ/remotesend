@@ -62,6 +62,8 @@ def create_manifest(archive: Path, version: str, notes: str, key: Path) -> dict:
             not {"remote_send.exe", "flutter_windows.dll", "data/app.so"} <= names or
             len(names) != len(z.namelist())):
             raise ValueError("invalid Windows Release ZIP")
+        if b'Isolated Windows shutdown test' in z.read('data/app.so'):
+            raise ValueError('shutdown probe AOT is not a releasable RemoteSend app')
         if any(
             not allowed_program_path(info.filename) or
             (info.external_attr >> 16) & 0xF000 == 0xA000

@@ -203,6 +203,9 @@ ClipboardSyncBridge::ClipboardSyncBridge(flutter::BinaryMessenger* messenger, HW
 }
 
 ClipboardSyncBridge::~ClipboardSyncBridge() {
+  // The handler captures this bridge. Unregister while the messenger/engine is
+  // still alive, before tearing down native windows or receiving late polls.
+  if (channel_) channel_->SetMethodCallHandler(nullptr);
   if (IsWindow(receipt_popup_)) DestroyWindow(receipt_popup_);
   if (tray_icon_added_) {
     NOTIFYICONDATAW icon{};

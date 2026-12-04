@@ -38,6 +38,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // window_manager.destroy() posts WM_QUIT without destroying the HWND.
+  // Tear down the live derived window/Flutter engine explicitly, while COM is
+  // still initialized. Implicit member destruction after CoUninitialize can
+  // re-enter the window procedure through a half-destroyed controller.
+  window.Destroy();
   ::CoUninitialize();
   return EXIT_SUCCESS;
 }
