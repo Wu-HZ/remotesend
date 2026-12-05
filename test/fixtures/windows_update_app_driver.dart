@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:remote_send/main.dart' as production;
+import 'package:remote_send/models/app_config.dart';
 import 'package:remote_send/models/clipboard_sync.dart';
 import 'package:remote_send/models/gotify_models.dart';
 import 'package:remote_send/models/root_clipboard.dart';
@@ -24,6 +25,8 @@ import 'package:remote_send/providers/windows_update_provider.dart';
 import 'package:remote_send/services/clipboard_sync_platform.dart';
 import 'package:remote_send/services/window_service.dart';
 import 'package:remote_send/services/windows_update_service.dart';
+import 'package:remote_send/services/windows_update_manifest.dart';
+import 'package:remote_send/screens/home_screen.dart';
 import 'package:remote_send/widgets/windows_update_prompt.dart';
 
 Object? _semanticsHandle;
@@ -35,6 +38,18 @@ class _IsolatedRoute extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) =>
       super.createHttpClient(context)
         ..findProxy = (uri) => uri.host == '127.0.0.1' ? 'DIRECT' : proxy;
+}
+
+class _IsolatedUpdateService extends WindowsUpdateService {
+  _IsolatedUpdateService({
+    required this.source,
+    required super.cacheDirectory,
+    required super.publicKeyBase64,
+  });
+  final String source;
+  @override
+  Future<WindowsUpdateManifest> check({String? manifestUrl}) =>
+      super.check(manifestUrl: source);
 }
 
 class _IsolatedVault extends ClipboardSyncPlatform {
@@ -100,15 +115,20 @@ Future<void> main() async {
       'Integration driver only accepts an isolated HTTPS test feed',
     );
   }
-  final config =
-      jsonDecode(
-            await File(p.join(directory.path, 'config.json')).readAsString(),
-          )
-          as Map<String, dynamic>;
+  final configFile = File(p.join(directory.path, 'config.json'));
+  final fresh = request['freshInstall'] == true;
+  if (fresh && await configFile.exists()) {
+    throw StateError('Fresh install must not have an existing config');
+  }
+  // Do not seed the fresh-install config. The production ConfigService must
+  // create it from empty preferences, as it does for a genuinely new user.
+  final config = fresh
+      ? AppConfig(portableMode: true).toJson()
+      : jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
   final gotify = GotifyConfig.fromJson(
     Map<String, dynamic>.from(config['gotify'] as Map),
   );
-  if (config['windowsUpdateManifestUrl'] != source.toString() ||
+  if ((!fresh && config['windowsUpdateManifestUrl'] != source.toString()) ||
       config['localUploadApiEnabled'] == true ||
       (gotify.enabled &&
           (Uri.parse(gotify.serverUrl).host != '127.0.0.1' ||
@@ -172,7 +192,8 @@ Future<void> main() async {
         return controller;
       }),
       windowsUpdateServiceProvider.overrideWithValue(
-        WindowsUpdateService(
+        _IsolatedUpdateService(
+          source: source.toString(),
           cacheDirectory: () async => cache,
           publicKeyBase64: request['publicKey'] as String,
         ),
@@ -196,6 +217,32 @@ Future<void> main() async {
   }
 
   record({'event': 'started', 'semanticsEnabled': _semanticsHandle != null});
+  if (fresh) {
+    container.listen(configProvider, (_, state) {
+      final app = state.valueOrNull;
+      if (app == null) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        var homeRendered = false;
+        void visit(Element element) {
+          if (element.widget is HomeScreen) homeRendered = true;
+          element.visitChildElements(visit);
+        }
+
+        final root = WidgetsBinding.instance.rootElement;
+        if (root != null) visit(root);
+        record({
+          'event': 'fresh-install-ready',
+          'homeRendered': homeRendered,
+          'configCreated': configFile.existsSync(),
+          'serverCount': app.servers.length,
+          'gotifyEnabled': app.gotify.enabled,
+          'localUploadApiEnabled': app.localUploadApiEnabled,
+          'portableMode': app.portableMode,
+        });
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
   container.listen<ClipboardSyncUiState>(clipboardSyncProvider, (_, state) {
     record({
       'event': 'clipboard-state',

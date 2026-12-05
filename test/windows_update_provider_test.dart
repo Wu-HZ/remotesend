@@ -292,6 +292,9 @@ void main() {
             call,
           ) async {
             if (call.method == 'destroy') {
+              throw StateError('Updates must use the normal WM_CLOSE path');
+            }
+            if (call.method == 'close') {
               destroys++;
               if (failDestroy) {
                 throw PlatformException(code: 'test_destroy_failed');

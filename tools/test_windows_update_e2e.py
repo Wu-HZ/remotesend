@@ -243,6 +243,33 @@ def invoke_rendered_install(pid, install):
     return dict(method='Flutter HWND pointer events',pid=pid,x=x,y=y)
 
 
+def close_normally(pid, install):
+    # Real WM_CLOSE plus an observed exit code, not TerminateProcess(0).
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    k.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD];k.OpenProcess.restype=wintypes.HANDLE
+    k.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    k.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD];k.GetExitCodeProcess.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD)]
+    k.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=k.OpenProcess(0x1000|0x100000,False,pid)
+    if not handle:raise RuntimeError('Cannot observe isolated process exit')
+    try:
+        path=ctypes.create_unicode_buffer(32768);length=wintypes.DWORD(len(path))
+        if not k.QueryFullProcessImageNameW(handle,0,path,ctypes.byref(length)) or Path(path.value).resolve()!=(install/'remote_send.exe').resolve():raise ValueError('Not the isolated test process')
+        legacy.post_normal_close(pid)
+        if k.WaitForSingleObject(handle,30000)!=0:raise TimeoutError('Normal close did not finish')
+        code=wintypes.DWORD()
+        if not k.GetExitCodeProcess(handle,ctypes.byref(code)) or code.value!=0:raise AssertionError('Normal shutdown failed: '+hex(code.value))
+    finally:k.CloseHandle(handle)
+
+
+def local_runtime_modules(pid,install):
+    import psutil
+    required={'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'}
+    loaded={Path(m.path).name.lower():Path(m.path).resolve() for m in psutil.Process(pid).memory_maps() if Path(m.path).name.lower() in required}
+    if set(loaded)!=required or any(path!=(install/name).resolve() for name,path in loaded.items()):raise AssertionError('The fresh app depends on a global developer-machine VC runtime')
+    return {name:str(path) for name,path in loaded.items()}
+
+
 def close_test_process(pid, install):
     # Exact known PID/path identity, never a wildcard or the user's real app.
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -270,20 +297,25 @@ def error_events(pids, since):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--driver-bundle',required=True,type=Path)
-    parser.add_argument('--old16-package',required=True,type=Path)
+    parser.add_argument('--old-package','--old16-package',dest='old_package',required=True,type=Path)
     parser.add_argument('--legacy15-package',required=True,type=Path)
+    parser.add_argument('--old-driver-aot',type=Path,help='Previously built isolated old-client AOT, preserving its original shutdown implementation')
     parser.add_argument('--report',required=True,type=Path)
     args=parser.parse_args()
     if os.name!='nt':parser.error('Windows is required')
     bundle=args.driver_bundle.resolve()
     if MARKER not in (bundle/'data/app.so').read_bytes():parser.error('Not an isolated full-UI integration build')
-    if legacy.file_version(bundle/'remote_send.exe')!=(1,2,0,17):parser.error('Driver target must have real EXE version 1.2.0+17')
+    target_tuple=legacy.file_version(bundle/'remote_send.exe')
+    if target_tuple<(1,2,0,18):parser.error('Driver must be a complete release with bundled VC runtime')
+    target_version='.'.join(map(str,target_tuple))
+    old_aot=args.old_driver_aot or bundle/'data/app.so'
+    if MARKER not in old_aot.read_bytes():parser.error('Old client must also use an isolated test AOT')
     run='full-ui-'+uuid.uuid4().hex
     parent=Path(os.environ['LOCALAPPDATA'])/'RemoteSend/E2E';parent.mkdir(parents=True,exist_ok=True)
     work=parent/run;work.mkdir()
     package=work/'remote_send.zip';package_driver(bundle,package)
     key=Ed25519PrivateKey.generate();public=base64.b64encode(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)).decode()
-    manifest=dict(schemaVersion=1,appId='remotesend',platform='windows',version='1.2.0.17',url='remote_send.zip',sha256=digest(package),size=package.stat().st_size,notes='Isolated full UI update verification')
+    manifest=dict(schemaVersion=1,appId='remotesend',platform='windows',version=target_version,url='remote_send.zip',sha256=digest(package),size=package.stat().st_size,notes='Isolated full UI update verification')
     manifest['signature']=base64.b64encode(key.sign(publisher.signature_message(manifest['version'],manifest['sha256'],manifest['size'],manifest['notes']))).decode()
     manifest_file=work/'app-update.json';manifest_file.write_text(json.dumps(manifest),encoding='utf-8')
     server=Path('/opt/meshcentral/meshcentral-web/public/updates/remotesend/e2e')/run
@@ -300,31 +332,49 @@ def main():
     created=[];results=[];since=datetime.now().isoformat();kernel=ctypes.WinDLL('kernel32');kernel.SetErrorMode.argtypes=[ctypes.c_uint];kernel.SetErrorMode.restype=ctypes.c_uint
     previous_error_mode=kernel.SetErrorMode(0) # normal WER; no crash masking
     try:
-        # Authentic native v16 executable/plugins/assets; instrument only the
-        # AOT entrypoint to isolate storage while running the complete real UI.
-        install=work/'modern-install';unpack_program(args.old16_package,install)
-        shutil.copy2(bundle/'data/app.so',install/'data/app.so')
+        # Start the same COMPLETE payload with no config, history, credentials,
+        # or settings. This is a new install, not an update over a seeded app.
+        install=work/'fresh-install';unpack_program(package,install)
+        (install/'update-e2e.json').write_text(json.dumps(dict(isolatedTest=True,freshInstall=True,installDirectory=str(install),manifestUrl=url,publicKey=public,proxy=proxy)),encoding='utf-8')
+        if (install/'config.json').exists():raise AssertionError('Fresh scenario was preconfigured')
+        fresh=start(install);created.append((fresh.pid,install))
+        ready(install,fresh,'current')
+        first=until(lambda:next((e for e in events(install) if e.get('event')=='fresh-install-ready' and e.get('homeRendered')),None))
+        if not first['configCreated'] or first['serverCount']!=0 or first['gotifyEnabled'] or first['localUploadApiEnabled'] or not first['portableMode']:raise AssertionError('Fresh install did not create safe usable defaults')
+        runtimes=local_runtime_modules(fresh.pid,install)
+        close_normally(fresh.pid,install)
+        if fresh.wait(timeout=5)!=0:raise AssertionError('Fresh app shutdown failed')
+        results.append(dict(scenario='fresh-install-from-complete-zip',pid=fresh.pid,noPreexistingConfig=True,homeRendered=True,safeDefaultsCreated=True,appLocalRuntimeModules=runtimes,exitCode=0))
+        print(json.dumps(results[-1]),flush=True)
+
+        # Authentic released executable/plugins/assets; instrument only the AOT
+        # entrypoint to isolate storage while running the complete real UI.
+        install=work/'modern-install';unpack_program(args.old_package,install)
+        old_version='.'.join(map(str,legacy.file_version(install/'remote_send.exe')))
+        if legacy.file_version(install/'remote_send.exe')>=target_tuple:raise ValueError('Source must be older than the target')
+        shutil.copy2(old_aot,install/'data/app.so')
         prepare_profile(install,url,public,True,proxy,gotify_url)
         old=start(install);created.append((old.pid,install))
         before_state=ready(install,old,'ready')
-        if before_state['currentVersion']!='1.2.0.16':raise AssertionError('Old native app is not v16')
+        if before_state['currentVersion']!=old_version:raise AssertionError('Old native app version mismatch')
         until(lambda:any(e.get('pid')==old.pid and e.get('event')=='clipboard-state' and e.get('enabled') and e.get('phase') in ('waiting','running') for e in events(install)))
         before=config_snapshot(install)
         clicked=invoke_rendered_install(old.pid,install)
         print('REAL_INSTALL_BUTTON_CLICKED',json.dumps(clicked),flush=True)
         code=old.wait(timeout=40)
         if code!=0:raise AssertionError(f'Full app update old exit was {code & 0xffffffff:#x}, not zero')
-        new_pid=wait_restart(install,'1.2.0.17',old.pid);created.append((new_pid,install))
+        new_pid=wait_restart(install,target_version,old.pid);created.append((new_pid,install))
+        local_runtime_modules(new_pid,install)
         until(lambda:any(e.get('pid')==new_pid and e.get('installResult')=='上一次更新已完成' and not e.get('installFailed') for e in events(install)))
         assert_preserved(install,before)
         with zipfile.ZipFile(package) as archive:
             if any(hashlib.sha256(archive.read(n)).hexdigest()!=digest(install/n) for n in archive.namelist()):raise AssertionError('Updated files differ from signed package')
-        results.append(dict(scenario='real-ui-v16-to-v17',oldPid=old.pid,newPid=new_pid,oldExitCode=code,uiButtonInvoked=True,source='HTTPS signed feed',configPreserved=True,windowStatePreserved=True,downloadPreserved=True,clipboardSyncActive=True))
+        results.append(dict(scenario=f'real-ui-{old_version}-to-{target_version}',preservesOldClientAot=bool(args.old_driver_aot),oldPid=old.pid,newPid=new_pid,oldExitCode=code,uiButtonInvoked=True,source='HTTPS signed feed',configPreserved=True,windowStatePreserved=True,downloadPreserved=True,clipboardSyncActive=True))
         print(json.dumps(results[-1]),flush=True)
         close_test_process(new_pid,install)
 
-        # Authentic legacy native v15. Do not click its known-broken exit path:
-        # the independently approved migrator owns its targeted clean stop.
+        # The old in-app destroy path is broken, but ordinary WM_CLOSE must
+        # genuinely shut down the full v15 app. No TerminateProcess(0) shortcut.
         install=work/'legacy-install';unpack_program(args.legacy15_package,install)
         shutil.copy2(bundle/'data/app.so',install/'data/app.so')
         prepare_profile(install,url,public,False,proxy,gotify_url)
@@ -337,15 +387,15 @@ def main():
             migrated=legacy.repair(package,manifest_file,install,old.pid,confirmed_idle=True,recovery_root=work/'legacy-recovery')
         finally:legacy.PUBLIC_KEY=original_key
         code=old.wait(timeout=10)
-        if code!=0 or migrated['previousExitCode']!=0:raise AssertionError('Legacy migration was not a clean controlled stop')
-        new_pid=wait_restart(install,'1.2.0.17',old.pid);created.append((new_pid,install))
+        if code!=0 or migrated['previousExitCode']!=0:raise AssertionError('Legacy app did not close normally')
+        new_pid=wait_restart(install,target_version,old.pid);created.append((new_pid,install))
         assert_preserved(install,before)
-        results.append(dict(scenario='controlled-legacy-v15-to-v17',oldPid=old.pid,newPid=new_pid,oldExitCode=code,signedPackageVerified=True,explicitIdleConsent=True,configPreserved=True,windowStatePreserved=True,downloadPreserved=True))
+        results.append(dict(scenario='legacy-v15-normal-close-complete-package',normalWindowClose=True,oldPid=old.pid,newPid=new_pid,oldExitCode=code,signedPackageVerified=True,explicitIdleConsent=True,configPreserved=True,windowStatePreserved=True,downloadPreserved=True))
         print(json.dumps(results[-1]),flush=True)
         close_test_process(new_pid,install)
 
-        # Also exercise an already-stopped old installation. The CLI exits 0
-        # after handoff, and the GUI would monitor the final recovery status.
+        # Also verify replacing an already-stopped installation with the same
+        # complete package. The private harness uses the helper to audit copies.
         install=work/'offline-legacy-install';unpack_program(args.legacy15_package,install)
         shutil.copy2(bundle/'data/app.so',install/'data/app.so')
         prepare_profile(install,url,public,False,proxy,gotify_url)
@@ -356,9 +406,9 @@ def main():
         handed=json.loads(offline.stdout.strip());status=Path(handed['recoveryDirectory'])/'update-status.json'
         final=until(lambda: (lambda s:s if s.get('status') in ['completed','completed_with_exit_error','failed'] else None)(legacy.read_json(status)))
         if final['status']!='completed' or final.get('previousExitCode')!=0:raise AssertionError('Offline migration did not complete cleanly')
-        new_pid=wait_restart(install,'1.2.0.17',-1);created.append((new_pid,install))
+        new_pid=wait_restart(install,target_version,-1);created.append((new_pid,install))
         assert_preserved(install,before)
-        results.append(dict(scenario='offline-legacy-v15-to-v17',newPid=new_pid,toolExitCode=0,sourceWasStopped=True,configPreserved=True,windowStatePreserved=True,downloadPreserved=True))
+        results.append(dict(scenario='stopped-legacy-complete-package',newPid=new_pid,toolExitCode=0,sourceWasStopped=True,configPreserved=True,windowStatePreserved=True,downloadPreserved=True))
         print(json.dumps(results[-1]),flush=True)
         faults=error_events([pid for pid,_ in created],since)
         if faults:raise AssertionError('Windows recorded an Application Error for the update test')

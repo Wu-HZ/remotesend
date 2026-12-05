@@ -25,6 +25,15 @@ ZIP_NAME = "remote_send.zip"
 EXPECTED_PUBLIC_KEY = "Pfej9yq6vBwcRD4MPNsjxMyjHGCXMMTdnPwQJLQbN0I="
 RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.I)
 UNSAFE_SEGMENT = re.compile(r'[<>:"\\|?*\x00-\x1f\x7f]')
+# One complete portable app is used for both first installation and updating.
+# In particular, a developer machine's global VC runtime must not hide missing
+# app-local dependencies in a release intended for a fresh Windows machine.
+REQUIRED_PROGRAM_FILES = {
+    'remote_send.exe', 'flutter_windows.dll', 'data/app.so', 'data/icudtl.dat',
+    'data/flutter_assets/AssetManifest.bin',
+    'data/flutter_assets/assets/windows_update_helper.ps1',
+    'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
+}
 
 
 def allowed_program_path(name: str) -> bool:
@@ -59,9 +68,9 @@ def create_manifest(archive: Path, version: str, notes: str, key: Path) -> dict:
     with zipfile.ZipFile(archive) as z:
         names = set(z.namelist())
         if (z.testzip() is not None or
-            not {"remote_send.exe", "flutter_windows.dll", "data/app.so"} <= names or
+            not REQUIRED_PROGRAM_FILES <= names or
             len(names) != len(z.namelist())):
-            raise ValueError("invalid Windows Release ZIP")
+            raise ValueError("incomplete Windows portable ZIP (runtime/assets missing) or invalid archive")
         app_code = z.read('data/app.so')
         if any(marker in app_code for marker in (
             b'Isolated Windows shutdown test', b'Isolated Windows update integration',

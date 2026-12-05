@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""One-time, explicitly approved migration from RemoteSend <=1.2.0+15.
+"""Maintainer-only legacy regression/recovery tool, not an end-user package.
 
-The known-broken native destructor is NOT invoked. After signed-package,
-process identity and helper preflight checks, an approved idle legacy process
-is stopped through its pinned Windows handle with exit code 0. No DLL injection,
-WER suppression, elevation, wildcard process killing or silent force-close.
-Modern clients (build 16+) must use their normal app-confirmed update path.
+All users receive the same complete portable ZIP. This test/maintenance tool
+verifies a signed package and pins a known legacy process before requesting
+ordinary WM_CLOSE. It never terminates a process or manufactures exit code 0.
+Modern clients must use the normal app-confirmed update path.
 """
 import argparse
 import base64
@@ -152,6 +151,25 @@ class OfflineLegacy:
     def close(self): pass
 
 
+def post_normal_close(process_id):
+    user=ctypes.WinDLL('user32',use_last_error=True)
+    callback=ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
+    user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+    user.GetClassNameW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
+    windows=[]
+    def visit(hwnd,_):
+        owner=wintypes.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+        name=ctypes.create_unicode_buffer(128);user.GetClassNameW(hwnd,name,len(name))
+        if owner.value==process_id and name.value=='FLUTTER_RUNNER_WIN32_WINDOW':windows.append(hwnd)
+        return True
+    user.EnumWindows.argtypes=[callback,wintypes.LPARAM];user.EnumWindows(callback(visit),0)
+    if len(windows)!=1:raise ValueError('No unique RemoteSend window to close normally')
+    owner=wintypes.DWORD();user.GetWindowThreadProcessId(windows[0],ctypes.byref(owner))
+    if owner.value!=process_id:raise ValueError('Window identity changed')
+    user.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    if not user.PostMessageW(windows[0],0x10,0,0):raise OSError('Normal close request was not delivered')
+
+
 class LegacyProcess:
     def __init__(self, pid, install):
         if type(pid) is not int or pid <= 0: raise ValueError('A positive, explicit legacy PID is required')
@@ -159,20 +177,19 @@ class LegacyProcess:
         k = self.kernel
         k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k.OpenProcess.restype = wintypes.HANDLE
-        self.handle = k.OpenProcess(0x1000 | 0x100000 | 0x1, False, pid)
+        self.handle = k.OpenProcess(0x1000 | 0x100000, False, pid)
         if not self.handle: raise OSError(ctypes.get_last_error(), 'Cannot pin legacy process')
         self.pid, self.exe = pid, (install/'remote_send.exe').resolve()
         try:
             k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
             k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-            k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
             k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
             k.WaitForSingleObject.restype = wintypes.DWORD
             k.CloseHandle.argtypes = [wintypes.HANDLE]
             self.assert_identity()
             self.version = file_version(self.exe)
             if not legacy_version_allowed(self.version):
-                raise ValueError('Refusing controlled termination: this is not a supported legacy build; use app-confirmed update')
+                raise ValueError('Refusing legacy recovery: this is not a supported legacy build; use app-confirmed update')
         except Exception:
             self.close(); raise
 
@@ -189,11 +206,11 @@ class LegacyProcess:
     def approved_stop(self):
         self.assert_identity()
         if file_version(self.exe) != self.version: raise ValueError('Image version changed during migration')
-        if not self.kernel.TerminateProcess(self.handle, 0): raise OSError('Controlled legacy stop failed')
-        if self.kernel.WaitForSingleObject(self.handle, 10000) != 0: raise TimeoutError('Legacy process did not stop')
+        post_normal_close(self.pid)
+        if self.kernel.WaitForSingleObject(self.handle, 30000) != 0: raise TimeoutError('Normal close did not finish; no force stop attempted')
         code = wintypes.DWORD()
         if not self.kernel.GetExitCodeProcess(self.handle, ctypes.byref(code)) or code.value != 0:
-            raise RuntimeError('Controlled legacy stop did not return exit code 0')
+            raise RuntimeError('Legacy process did not exit normally')
 
     def close(self):
         if self.handle:

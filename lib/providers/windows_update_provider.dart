@@ -341,7 +341,10 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
         return false;
       }
       state = state.copyWith(message: '更新助手已接管，程序即将退出并安装更新');
-      await windowManager.destroy();
+      // Use the ordinary native window-close path. It destroys the HWND and
+      // Flutter controller before leaving the message loop, rather than only
+      // posting WM_QUIT through window_manager.destroy().
+      await windowManager.close();
       return true;
     } catch (error) {
       try {

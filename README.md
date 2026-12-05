@@ -13,7 +13,7 @@
 - **可配置启动页** — 启动时默认进入文本页或文件页
 - **拖拽上传** — 桌面端拖入文件即传，支持直接上传和待传两种模式
 - **便携模式** — 配置文件放在软件目录下，适合 U 盘使用
-- **Windows ZIP 软件内更新** — 固定 MeshCentral 更新源，自动检查并下载、校验；用户确认后安装并保留原目录配置，详见 [更新说明](docs/windows-updates.md)
+- **Windows 完整便携版与软件内更新** — 新安装、手动覆盖和软件内更新使用同一个完整 ZIP，包含运行库；自动检查并校验，用户确认后更新并保留原目录配置，详见 [下载与更新说明](docs/windows-updates.md)
 - **Android 软件内更新** — 独立的签名 MeshCentral 更新源，自动下载并校验 APK，用户确认后交由 Android 系统安装器安装，详见 [Android 更新说明](docs/android-updates.md)
 - **跨平台** — Windows 和 Android
 - **主题** — 浅色/深色/跟随系统，自定义强调色
@@ -23,10 +23,12 @@
 
 ## 安装
 
-### Windows
-1. 从 RemoteSend 文件仓库获取 Windows ZIP 包
-2. 解压到任意目录（U 盘即为便携模式）
-3. 运行 `remote_send.exe`
+### Windows（x64 完整便携版）
+1. 打开[下载页](https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/index.html)（[局域网入口](https://172.16.100.250:8443/updates/remotesend/index.html)），下载 **Windows 完整便携版**。无需先安装 RemoteSend，也可从已有设备的 RemoteSend 文件仓库取得同一个完整 ZIP。
+2. 解压到任意可写目录，运行 `remote_send.exe`。包内带有 Flutter、插件及 VC++ 运行库，不需要 Python、开发工具或另一个更新包。
+3. 首次使用到设置中添加自己的服务器。
+
+已有用户在 **设置 → 检查更新 → 安装并重启** 中确认即可。若原更新功能不可用，保存工作、等传输完成并正常关闭程序后，将**同一个完整 ZIP** 解压覆盖到原目录，保留配置和下载文件。不分新用户包／更新包，不需要选择兼容助手。下载入口需在可达服务器的局域网或 Tailscale 网络中使用。
 
 ### Android
 1. 下载 APK 安装

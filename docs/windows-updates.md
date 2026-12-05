@@ -1,51 +1,62 @@
-# Windows ZIP 软件内更新
+# Windows 完整便携版与软件内更新
 
-RemoteSend **只更新现有 Windows ZIP**，不引入安装版、提权或 GitHub Releases。Windows 当前为 `1.2.0+17`，Android 保持 v15。v17 以完整应用界面更新验收为标准：真实按钮确认、旧进程正常退出、新进程启动、无 Windows 崩溃提示，并保留配置、窗口状态及下载。不能用“新版最终启动”替代这组标准。
+## 用户只需要一个完整包
 
-v16 已修正原生窗口／Flutter 引擎／COM 的销毁顺序；v17 进一步固定父进程句柄并记录其退出码。旧进程异常退出会明确显示更新异常，不再标成无异常成功。**1.2.0 build 15 及以前的安装不要再使用有缺陷的旧安装按钮**，改用下文的兼容更新助手；它自动识别版本，在确认保存工作且传输空闲后独立迁移，不要求用户接受一次崩溃。旧包和签名清单继续保存在 MeshCentral `archive/`。
+Windows 当前为 `1.2.0+18`，Android 保持 v15。**新安装、手动覆盖、软件内更新使用同一个完整 ZIP**，不是补丁包，也不再另行分发兼容助手。
 
-## 客户端
+- 新用户：[下载页](https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/index.html)（[局域网入口](https://172.16.100.250:8443/updates/remotesend/index.html)）→ 下载 Windows 完整便携版 → 解压 → 运行 `remote_send.exe`。无需先安装 RemoteSend、Python 或开发工具，不提权。
+- 已有用户：设置 → 检查更新 → 确认安装并重启。自动下载可以关闭；不会自动安装。
+- 原更新功能不可用：仍下载上面同一个完整 ZIP，保存工作、等待传输结束并**正常关闭程序**后覆盖解压到原目录。不要删除 `config.json`、`window_state.json`、下载等用户文件。不需要判断技术版本或另选工具。
 
-- 只读取与用户配置的 WebDAV 文件服务器**无关**的 HTTPS 清单，默认依次尝试 `https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/app-update.json` 和 `https://172.16.100.250:8443/updates/remotesend/app-update.json`。只有连接或 HTTP 错误才尝试下一地址；签名、身份或格式无效时直接拒绝。默认 MeshCentral 私有证书仅在上述两台主机的 8443 端口例外接受；自定义地址必须正常通过系统 TLS 验证。设置页可以指定单个 HTTPS 清单来源或恢复默认。
-- 清单必须含 `schemaVersion: 1`、`appId: "remotesend"`、`platform: "windows"`、`version: "1.2.0.17"`、`url: "remote_send.zip"`、`sha256`、`size`、`notes` 与 `signature`。内置 Ed25519 公钥验证清单的版本、ZIP 名、哈希、大小及说明文字；**只接受与清单同目录的 `remote_send.zip`**，禁止重定向和降级。下载后复验大小及 SHA-256，限流解包，只允许程序目录中的 EXE、DLL、`native_assets.json` 和 `data/` 文件。
-- 启动、窗口重新获得焦点或运行每 15 分钟检查一次；也可手动检查。自动检查不打断已经准备好安装的包。默认自动在后台下载并校验新版本 ZIP（设置页可关闭自动下载，失败后保留手动重试入口）；当前台空闲且文件队列无等待中/正在传输的任务时，弹出一次明确的安装确认。选择“稍后”本次运行不再打扰，可到设置页手动安装，重新启动后仍会提醒。只有用户确认且传输仍为空闲时，才会启动外部 PowerShell 更新进程。v14 写盘脚本强制带 UTF-8 BOM，先用同一个文件执行只读预检，再通过隐藏的 Windows 启动引导创建独立助手；主程序只有收到匹配随机 launchToken、版本及 helper PID 的 waiting 确认才退出。预检、启动或接管失败时保留主程序，提示错误，不把“已创建进程”等同于“可以退出”。交接期间新来的传输或窗口关闭失败会取消等待中的助手。不会静默安装或自动重启。
-- 更新进程等待原程序退出，验证 ZIP 内 `remote_send.exe` 的 Windows FileVersion 与签名清单版本一致；只备份/替换 ZIP 明确列出的程序文件。保留安装目录中的 `config.json`、`window_state.json`、`Downloads/` 及任何未列出的用户文件。保持 exe 路径不变；替换失败时反向恢复所修改文件并尝试重启旧版本。更新状态写到系统应用支持目录，供下一次启动显示。相邻的 `update-status.log` 记录接管、旧进程退出码、替换、启动、回滚及清理异常；暂存目录的 `launch-error.log` 记录主程序的启动／预检失败。状态中的 `previousExitCode` 应为 0；非零或无法观察的旧进程退出不能作为正常完成，新客户端会把 `completed_with_exit_error` 显示为异常。成功更新后的暂存清理失败只记警告，不会回滚正在正常运行的新版本。
-- 安装前会先探测目标目录是否可写，不可写时保持应用运行并提示手动更新。之后若文件被占用、存在重解析点或另一个进程仍在使用程序，更新进程会中止/回滚而不提权；这时应关闭程序或从可信源手工更新。安装结果如果晚于新/旧应用重启写入，客户端仍会在后台轮询并显示最终结果。非便携模式的 SharedPreferences、下载缓存元数据等仍处于系统用户目录；**不要把仅有 config.json 便携解读为所有应用状态均已便携化**。切换关闭便携模式时，如无法删除旧 config.json，会报告失败，因为它下次启动仍会优先于系统配置。移动程序目录不会自动迁移已下载文件，原有绝对路径缓存可能失效。
+完整包包含 EXE、所有插件 DLL、Flutter 引擎、`data/` 资源与 app-local VC++ 运行库。旧包只有开发机上的系统 VC++ 库可用时可能掩盖缺失，v18 起在 CMake 的安装步骤收集工具链的可再分发运行库，打包器和发布器强制验证，不能再用缺运行库的“能更新”替代“新电脑能用”。支持 Windows 10/11 x64；系统自带的 Windows DLL/UCRT 不复制、不修改。下载站只需内网/Tailscale 可达，不依赖 WebDAV 账号或已安装的 RemoteSend。
 
-## 旧安装的兼容迁移
+## 更新契约与安全
 
-提供单独的兼容更新包，内含已签名的 `remote_send.zip`、`app-update.json`、无需安装 Python 的 `RemoteSendUpdateRepair.exe` 和图形入口 `开始更新.cmd`。入口自动发现运行中的安装或提示选择原目录，不要求用户分辨技术版本。
+- 更新源独立于用户的 WebDAV 服务器，默认依次尝试：
+  - `https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/app-update.json`
+  - `https://172.16.100.250:8443/updates/remotesend/app-update.json`
+- 仅连接/HTTP 错误允许换备用入口。签名、身份或格式错误立即拒绝；禁止重定向、带凭据/查询参数的 URL 和降级。MeshCentral 现有私有证书仅在以上两个主机的 8443 端口例外接受，自定义源须正常通过系统 TLS。
+- 清单包含 `schemaVersion:1`、`appId:remotesend`、`platform:windows`、四段版本、固定 `url:remote_send.zip`、`sha256`、`size`、`notes`、`signature`。内置 Ed25519 公钥验证版本、平台域、文件名、大小、SHA-256 和说明，包只能来自清单同目录。下载后复验大小/哈希，再限额解包并验证 EXE FileVersion。
+- 启动、重新获得焦点及每 15 分钟检查；默认后台下载并校验，前台空闲时一次提示。选择“稍后”本次不再打扰，设置中仍能手动继续。传输忙时不安装，交接期间出现新传输也取消。
+- 内部 PowerShell 助手强制 UTF-8 BOM，先执行实际写盘脚本预检并确认随机 token/版本/helper PID 的接管状态，主程序才走普通原生 `WM_CLOSE` 关闭。v16 的窗口/引擎/COM 退出顺序保护继续保留。助手是程序内部实现，不是用户需要单独下载的产品。
+- 助手持有原进程句柄并记录真实退出码，等待其退出后，只备份/替换包内允许的程序文件，保留配置、窗口状态、下载和未列出的用户文件，保持原 EXE 路径。不提权；失败反向回滚并重启原程序，新进程立即退出也视为失败。健康进程启动后清理失败仅记警告。
+- 状态在应用支持目录 `RemoteSend/updates/update-status.json`，相邻 `.log` 记录接管、退出码、复制、启动、回滚。`completed_with_exit_error` 或非零退出码不得标成干净成功；写盘/预检失败保留应用并记录暂存目录 `launch-error.log`。
+- SharedPreferences、剪贴板保险库、下载缓存元数据仍可能位于系统用户目录，不能把 config.json 便携理解为所有状态便携。移动目录不会迁移绝对下载路径。发行包绝不包含本机这些数据。
 
-- 先验 Ed25519 签名、完整大小／SHA-256、ZIP 路径、EXE 版本及目标进程完整路径；先备份程序与配置，再由签名包内的独立助手接管。
-- 只有用户明确确认“工作已保存、传输已空闲”后，才通过固定 Win32 句柄受控关闭已知旧版进程，退出码为 0，不执行有缺陷的原生析构。无 DLL 注入、不改 WER、不提权，也不按进程名批量结束。
-- 程序未运行时支持离线校验／备份／替换／启动；GUI 等到最终 `completed` 且退出码为 0 才报告成功。CLI 的 `handoff-ready` 只是交接，不等于安装完成。
-- build 16 及以上拒绝兼容强制关闭，应使用正常的软件内确认。出错保留 `%LOCALAPPDATA%/RemoteSend/recovery/` 下的备份与日志。
+## 维护者：可重复构建同一个完整包
 
-维护者也可使用 `tools/repair_legacy_windows_update.py`（需要 Python + cryptography）：运行中显式传 `--pid`，已停止传 `--offline`，均须 `--confirm-idle-close`。默认只信任内置生产公钥，CLI 不提供替换信任密钥的选项。
+```sh
+flutter build windows --release --target=lib/main.dart
+python tools/package_windows_release.py \
+  --bundle build/windows/x64/runner/Release \
+  --version 1.2.0.18 \
+  --output build/artifacts/RemoteSend-Windows-v1.2.0-build18.zip \
+  --report build/artifacts/windows-package-report.json
+python tools/create_windows_update.py \
+  build/artifacts/RemoteSend-Windows-v1.2.0-build18.zip \
+  --version 1.2.0.18 --notes "本版更新说明" \
+  --output build/artifacts/app-update.json
+```
 
-## 发布流程（仅有授权的维护者）
+签名私钥在仓库/打包目录以外，只用 `REMOTESEND_UPDATE_SIGNING_KEY` 传入其路径，不能复制入源码、日志或包。`cryptography` 仅发布机需要，用户不需要 Python。
 
-1. 把 `pubspec.yaml` 递增 build number，运行 Flutter/Android 测试并构建 Windows Release；打 ZIP 时使用 `build/windows/x64/runner/Release` 的**全部原生输出**（含 `data/`），不包含 `config.json`、`window_state.json`、`Downloads/`、临时文件或本机令牌。逐项比对 ZIP 与 Release 的程序文件。若需交付 APK，按项目的 RemoteSend 上传规则另行构建并上传。
-2. 用已验证的 ZIP 本机生成清单。需要 Python `cryptography`（安装于**发布机**，不随 App 打包）；Ed25519 PEM 私钥只能位于仓库及打包目录以外，应备份到受保护的位置并限制读取权限，**不写进源代码、日志或构建命令正文**。通过环境变量 `REMOTESEND_UPDATE_SIGNING_KEY` 或 `--key` 传入**路径**：
+打包器逐个核对所有程序文件、x64 PE 架构、EXE 版本、ZIP CRC/哈希，强制 Flutter 资源、内部更新脚本和 VC++ DLL 存在；拒绝测试 AOT、链接/重解析点及把输出放进程序目录。只收集根目录程序文件和 data，不遍历下载或用户备份，不打包配置、窗口状态、日志、签名密钥、转储或单独的修复 EXE。MSVC 库由 `InstallRequiredSystemLibraries` 从编译器的 redist 目录取得，不从 System32 拷贝。
 
-   ```sh
-   python tools/create_windows_update.py build/artifacts/RemoteSend-Windows-v1.2.0-build17.zip --version 1.2.0.17 --notes "本版更新说明" --output build/artifacts/app-update.json
-   ```
+发布仍先归档旧 ZIP/清单，再上传完整 ZIP，核对服务端完整大小/SHA-256，验证 HTTPS 返回，**签名清单最后原子切换**。固定文件 `remote_send.zip` 同时是首装下载和软件内更新载荷；`tools/windows_download_page.html` 作为同目录 `index.html`，只提供这个完整包和现有 Android APK 的直接下载，不生成另一套更新包。应用产物经 RemoteSend 实际上传完成，不发布 GitHub 产物，不自动推送代码/标签，不替用户确认安装。
 
-   发布器检查 ZIP 文件名、路径、安全目录、CRC 和 EXE 的真实 Windows FileVersion，再对版本、哈希、大小和说明签名；版本不一致不能发布。**签名私钥丢失时不能再发布可供旧客户端验证的更新**，必须单独进行可信新版本的人工分发。
-3. 将 ZIP 以固定文件名 `remote_send.zip` 上传到 MeshCentral 两个入口映射的 `/updates/remotesend/`，在服务端逐字节核对 SHA-256 及文件大小，保证两个入口返回相同内容。再临时上传清单并本机验证签名、URL 及下载哈希，最后以原子重命名更新 `app-update.json`；**清单始终最后发布**。不要让客户端在旧清单指向新 ZIP 时直接执行安装（哈希不一致会拒绝，但会暂时无法更新）。如果发布两个入口不能原子切换，应先确认正在运行的老版本的兼容性，选择合适的维护窗口。
-4. 在便携与非便携目录上验收安装、回滚、配置保留；检查无本机用户数据流入发行 ZIP。应用包通过 RemoteSend 分发，本工具不负责自动上传 MeshCentral，**未经明确批准不推送代码、不创建标签或公开新的更新清单**。
+## 验收
 
-清单签名规范见 `lib/services/windows_update_manifest.dart` 的 `signedMessage` 和发布器的 `signature_message`；以 `test/fixtures/windows_update_signed_manifest.json` 验证两者的互通。测试命令：`flutter test test/windows_update_manifest_test.dart test/windows_update_service_test.dart test/windows_update_installer_test.dart test/windows_update_provider_test.dart`。PowerShell 可以用 `-ValidateOnly` 只检查 staging 文件及目标目录，不会触碰原安装；但它不能代替实际交接测试。`test/windows_update_handoff_test.dart` 在隔离的中文／空格／引号路径下编译无联网、无用户配置访问的 PE 替身，实际执行写盘助手、隐藏引导、PID 退出、安装／取消／失败回滚／重启和清理占用测试，不使用用户真实安装目录。不要对用户实际目录使用脚本实验。
+必须分别覆盖：
 
-### 原生退出回归（真实 Flutter runner）
+1. **新用户**：空目录、无 config/历史/凭据，解压同一个完整包，真实完整 RemoteSend UI 打开，安全默认配置自动创建；记录运行进程实际从包内加载 VC++ DLL，不能让开发机 System32 中的运行库掩盖遗漏。
+2. **已有用户**：真实界面点击“安装并重启”，使用生产更新服务、HTTPS、Ed25519、下载/解包/助手，原进程真实退出码 0，新进程存活、文件匹配、配置/窗口/下载保留，正常 WER 下无 Application Error。
+3. **旧安装恢复**：普通 WM_CLOSE 能真实退出而非 TerminateProcess(0) 伪造干净结束；已经停止的安装也能用相同完整包覆盖并保留用户数据。维护用 `tools/repair_legacy_windows_update.py` 只用于隔离回归/诊断，不再作为用户分发包。
+4. 取消、预检/启动失败、传输竞态、文件占用、部分复制回滚、状态读锁和暂存清理失败均有回归。仅 ValidateOnly 或最终新版启动不能当完整验收。
 
-助手的 PE 替身只能验证安装／回滚，不能验证原 Flutter 进程的销毁。另以 `test/fixtures/windows_exit_probe.dart` 为显式入口，在独立构建目录构建真实 Windows Release，再用 `python tools/test_windows_exit.py --bundle <该目录的 runner/Release> --runs 3` 验证 `destroy`、`close` 和关闭前原生通道轮询。工具只复制程序文件到临时目录，不加载用户配置、上传 API、剪贴板正文或同步保险库，且会拒绝没有探针标识的生产 AOT；默认只对测试子进程抑制崩溃弹框，`--report-errors` 可在修复后开启正常 WER 验证。旧路径实测 `destroy` 返回 `0xc000041d`，修复后 16 次真实退出均返回 0，其中 4 次开启正常 WER，无新增错误事件。
+`test/fixtures/windows_update_app_driver.dart` 运行真实生产 RemoteSendApp，仅隔离 SharedPreferences/保险库/正文/网络信任；`tools/test_windows_update_e2e.py` 使用真实发布程序与插件，临时测试密钥和独立 HTTPS e2e 源，点击真实渲染按钮，不直接调用 install()/onPressed。同步引擎/WebSocket/原生通道活动场景也须通过。测试不得碰用户当前安装。测试后恢复 build-dir，**以 lib/main.dart 显式重建正式包**，打包器/发布器拒绝测试驱动。
 
-### 完整界面更新验收
+## 参考与取舍
 
-以 `test/fixtures/windows_update_app_driver.dart` 为测试入口，运行完整的生产 `RemoteSendApp`、真实更新提示和更新 provider。只隔离 SharedPreferences／配置路径／同步保险库与网络测试信任；剪贴板正文为合成常量，实际控制器、同步引擎、本机 WebSocket 和原生通道轮询保持活动，不读取真实用户剪贴板。HTTPS、Ed25519、下载和哈希校验都由生产 Dart 客户端执行；受限测试网络使用只允许目标 MeshCentral 的本机 CONNECT 隧道，不模拟 TLS 或更新包。
+本轮实际审阅 [SumatraPDF UpdateCheck.cpp](https://github.com/sumatrapdfreader/sumatrapdf/blob/master/src/UpdateCheck.cpp) 的“先验证/成功交接才退出”和便携分发流程，以及 [Velopack UpdateManager.cs](https://github.com/velopack/velopack/blob/develop/src/lib-csharp/UpdateManager.cs) 的 `WaitExitThenApplyUpdates` 和大小/哈希验证。只借鉴流程，不复制其源码，不引入其安装框架，也不照搬 Sumatra 的 ExitProcess 到 Flutter。
 
-`tools/test_windows_update_e2e.py` 使用真实发布 v16/v15 的 EXE、插件和资产，测试驱动仅替换 AOT 以隔离存储。通过真实渲染按钮坐标发送 Flutter HWND 指针事件，**不直接调用 install() 或 onPressed**，执行 v16→v17 的完整界面更新；再验证 v15 运行中受控迁移和已停止的离线迁移。三条路径均检查退出码 0、最终新版本、文件哈希、配置／窗口状态／下载保留，以及正常 WER 下没有 Application Error。
-
-测试后恢复原 `build-dir`；**发行包必须以 `--target=lib/main.dart` 重新构建**，不得打包探针／驱动构建目录。发布器和正式迁移工具拒绝生产密钥签名的测试驱动 AOT。
+RemoteSend 保持一个完整便携包 + 一次程序内确认；修复退出顺序和完整性，不继续往用户面前叠加迁移产品。运行库安装参考 [CMake InstallRequiredSystemLibraries](https://cmake.org/cmake/help/latest/module/InstallRequiredSystemLibraries.html)。

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>下载 RemoteSend</title>
+<style>
+:root{color-scheme:light dark;font:16px/1.7 system-ui,sans-serif;background:#f5f7f8;color:#17212b}body{max-width:680px;margin:10vh auto;padding:24px}main{background:#fff;border:1px solid #dde4e7;border-radius:20px;padding:32px}h1{margin:0;font-size:32px}h2{font-size:19px;margin-top:28px}p{margin:12px 0}.muted{color:#56636d;font-size:14px}.download{display:block;text-align:center;background:#087f74;color:white;border-radius:10px;padding:14px 18px;font-weight:650;text-decoration:none;margin:24px 0 8px}a{color:#087f74}li{margin:6px 0}code{background:#eef2f4;padding:2px 5px;border-radius:4px}@media(prefers-color-scheme:dark){:root{background:#13191e;color:#edf2f5}main{background:#1c252c;border-color:#33414a}.muted{color:#b3c0c8}code{background:#2e3b44}a{color:#73d5c8}.download{color:white}}
+</style>
+</head>
+<body><main>
+<h1>RemoteSend</h1>
+<p>设备间文本与文件传输工具。</p>
+<a class="download" id="windows" href="remote_send.zip" download="RemoteSend-Windows.zip">下载 Windows 完整便携版（x64）</a>
+<p class="muted" id="version">新安装和升级使用同一个完整 ZIP，无需额外更新包或运行环境。</p>
+<h2>第一次使用</h2>
+<ol><li>下载上面的完整 ZIP，解压到任意可写目录。</li><li>运行 <code>remote_send.exe</code>。</li><li>进入设置，添加自己的 WebDAV / Gotify 连接。</li></ol>
+<p>不需要先安装 RemoteSend，也不需要 Python、开发工具或管理员权限。</p>
+<h2>已有用户</h2>
+<p>在软件的「设置 → 检查更新」中确认「安装并重启」即可，配置和下载文件保留。</p>
+<p class="muted">如果原来的更新功能不可用，也只需下载上面同一个完整 ZIP：保存工作、等待传输完成并正常关闭原程序后，解压覆盖到原目录。不要删除原配置和下载文件。不用选择版本或另外下载兼容工具。</p>
+<hr>
+<p><a href="android/app-update.apk" download="RemoteSend-Android.apk">下载 Android 完整版（arm64）</a></p>
+<p class="muted">此下载站需处于可访问服务器的局域网或 Tailscale 网络。</p>
+</main>
+<script>
+fetch('app-update.json',{cache:'no-store',credentials:'omit',redirect:'error'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(m=>{
+if(m.appId!=='remotesend'||m.platform!=='windows'||!/^\d+\.\d+\.\d+\.\d+$/.test(m.version)||!Number.isSafeInteger(m.size)||m.size<=0)return;
+const p=m.version.split('.');document.getElementById('windows').download='RemoteSend-Windows-v'+p.slice(0,3).join('.')+'-build'+p[3]+'.zip';
+document.getElementById('version').textContent='v'+p.slice(0,3).join('.')+' · build '+p[3]+' · '+(m.size/1048576).toFixed(1)+' MB · 新装、升级同一个完整包';
+}).catch(()=>{});
+</script>
+</body>
+</html>

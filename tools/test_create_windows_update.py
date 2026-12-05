@@ -20,9 +20,8 @@ class ShutdownProbePublishingTest(unittest.TestCase):
     def archive(self, app_code: bytes) -> Path:
         package = self.root / 'test.zip'
         with zipfile.ZipFile(package, 'w') as archive:
-            archive.writestr('remote_send.exe', b'not a PE')
-            archive.writestr('flutter_windows.dll', b'fixture')
-            archive.writestr('data/app.so', app_code)
+            for name in publisher.REQUIRED_PROGRAM_FILES:
+                archive.writestr(name, app_code if name=='data/app.so' else b'fixture')
         return package
 
     def test_probe_is_rejected_before_pe_validation_or_signing(self):
@@ -43,6 +42,15 @@ class ShutdownProbePublishingTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'FileVersion'):
                 publisher.create_manifest(package, '1.2.0.16', '', self.key)
             process.assert_called_once()
+
+    def test_update_only_archive_missing_runtime_is_not_publishable(self):
+        package=self.archive(b'ordinary app fixture')
+        incomplete=self.root/'partial.zip'
+        with zipfile.ZipFile(package) as source, zipfile.ZipFile(incomplete,'w') as target:
+            for name in source.namelist():
+                if name!='vcruntime140.dll':target.writestr(name,source.read(name))
+        with self.assertRaisesRegex(ValueError,'incomplete Windows portable ZIP'):
+            publisher.create_manifest(incomplete,'1.2.0.18','',self.key)
 
     def test_probe_executable_name_cannot_enter_the_program_allowlist(self):
         self.assertFalse(publisher.allowed_program_path('remote_send_exit_probe.exe'))
