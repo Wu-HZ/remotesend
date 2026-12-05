@@ -31,8 +31,9 @@ class UploadItem {
 
   String get displaySize {
     if (fileSize < 1024) return '$fileSize B';
-    if (fileSize < 1024 * 1024)
+    if (fileSize < 1024 * 1024) {
       return '${(fileSize / 1024).toStringAsFixed(1)} KB';
+    }
     if (fileSize < 1024 * 1024 * 1024) {
       return '${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
@@ -111,8 +112,9 @@ class UploadQueueState {
   /// Get display string for total size.
   String get displayTotalSize {
     if (totalBytes < 1024) return '$totalBytes B';
-    if (totalBytes < 1024 * 1024)
+    if (totalBytes < 1024 * 1024) {
       return '${(totalBytes / 1024).toStringAsFixed(1)} KB';
+    }
     if (totalBytes < 1024 * 1024 * 1024) {
       return '${(totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
@@ -122,8 +124,9 @@ class UploadQueueState {
   /// Get display string for uploaded size.
   String get displayUploadedSize {
     if (uploadedBytes < 1024) return '$uploadedBytes B';
-    if (uploadedBytes < 1024 * 1024)
+    if (uploadedBytes < 1024 * 1024) {
       return '${(uploadedBytes / 1024).toStringAsFixed(1)} KB';
+    }
     if (uploadedBytes < 1024 * 1024 * 1024) {
       return '${(uploadedBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
     }
@@ -133,8 +136,9 @@ class UploadQueueState {
   /// Get display string for speed.
   String get displaySpeed {
     if (currentSpeed < 1024) return '${currentSpeed.toStringAsFixed(0)} B/s';
-    if (currentSpeed < 1024 * 1024)
+    if (currentSpeed < 1024 * 1024) {
       return '${(currentSpeed / 1024).toStringAsFixed(1)} KB/s';
+    }
     if (currentSpeed < 1024 * 1024 * 1024) {
       return '${(currentSpeed / (1024 * 1024)).toStringAsFixed(1)} MB/s';
     }

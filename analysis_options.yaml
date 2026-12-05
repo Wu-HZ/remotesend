@@ -26,6 +26,8 @@ linter:
 
 analyzer:
   exclude:
+    # Generated builds and local diagnostic probes are not app/test sources.
+    - "build/**"
     - "localsend_reference/**"
     # Vendor packages have their own pubspecs (and Cargokit's build_tool);
     # analyze the app here and validate vendor changes through package tests.

@@ -2,6 +2,8 @@
 
 Android 的更新源与用户的 WebDAV 文件服务器、Windows 更新源**完全独立**。首次具备本功能的是 `1.2.0+11` APK：旧 APK（包括 build 9）必须先从 RemoteSend 文件页手工安装一次；之后只要设备能访问 MeshCentral，应用运行时会检查和后台下载后续版本。当前签名清单已发布 `1.2.0+15`，是仅提升构建号的双端更新验证版，不增加功能。build 11／12 可以通过应用内更新到 build 15；直接手工安装 build 15 则须等更高版本发布后才会出现更新提示。
 
+当前源码的双端正式候选为 `1.2.0+20`，不是已上线版本。发布前须通过构建/验签/旧证书兼容性和真机系统安装验收；未完成真机项不得宣称双端正式发布就绪。检查阶段保持线上 build 15 不变，不覆盖已发布 APK。
+
 - 首选 `https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/android/app-update.json`，连接/HTTP 故障时改用 `https://172.16.100.250:8443/updates/remotesend/android/app-update.json`。自定义 HTTPS 地址须使用同样的 Android 专属清单路径且正常通过 TLS；仅两个内置 8443 私有证书入口允许私有 CA。独立于 Windows 的 `app-update.json` 和 `remote_send.zip`。
 - 清单含固定 `appId=remotesend`、`platform=android`、`packageName=com.remotesend.remote_send`、`version=1.2.0.15`、`versionCode=15`、`url=remote_send.apk`、大小、SHA-256、说明和 Ed25519 签名。签名消息以 `RemoteSend-Android-update-v1` 作域隔离，与 Windows 清单不能互换。APK 必须与清单同目录，不接受重定向、跨目录 URL 或签名/版本伪造；下载限 1 GiB、文件落在应用专属目录并用大小和 SHA-256 复验。安装前再次验哈希，Android 原生代码还要求待装 APK 的包名、versionName、递增 versionCode 和**当前已安装应用的签名证书**一致。Android 系统安装器最终再次核验签名并要求用户确认。
 - 启动、恢复前台和进程活跃期间每 15 分钟检查；自动下载可以在设置里关闭。只有前台、无其他界面遮挡且文件传输队列空闲时才弹出一次安装提示；“稍后”本次运行不反复打扰。确认后启动 Android 的系统安装界面，**不能静默安装**；首次可能需在系统设置中允许“安装未知应用”，随后仍需在系统安装器确认。用户拒绝/取消不会删除 APK，可以在设置页重试。不在后台保活，也不能保证被系统杀死后仍会定期检查或下载。安装失败由系统界面显示，App 不把“安装器已打开”冒充“安装成功”。

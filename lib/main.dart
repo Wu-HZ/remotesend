@@ -713,26 +713,6 @@ class _RemoteSendAppState extends ConsumerState<RemoteSendApp>
     }
   }
 
-  void _showNotConnectedMessage() {
-    // Use a global key or context to show snackbar
-    // Since we're at the app level, we need to use ScaffoldMessenger
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final context = this.context;
-      if (context.mounted) {
-        final l10n = AppLocalizations.of(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              l10n?.connectToWebDavFirstToUploadFiles ??
-                  'Connect to WebDAV first to upload files',
-            ),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    });
-  }
-
   Future<void> _handleDroppedFiles(
     List<XFile> xFiles, {
     required String remoteBasePath,
