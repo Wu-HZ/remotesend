@@ -96,7 +96,7 @@ class _Fixture {
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        'Start-Sleep -Seconds 60',
+        "while (-not [IO.File]::Exists('${p.join(root.path, 'parent-exit').replaceAll("'", "''")}')) { Start-Sleep -Milliseconds 50 }; exit 0",
       ]);
     }
     try {
@@ -134,9 +134,14 @@ class _Fixture {
     return value?['status'] == expected;
   });
 
-  Future<void> stopParent() async {
-    parent!.kill();
-    await parent!.exitCode;
+  Future<void> stopParent({bool abnormal = false}) async {
+    if (abnormal) {
+      parent!.kill();
+    } else {
+      await File(p.join(root.path, 'parent-exit')).writeAsString('exit');
+    }
+    final code = await parent!.exitCode;
+    if (!abnormal) expect(code, 0);
   }
 
   Future<void> assertUserFiles() async {
@@ -242,12 +247,41 @@ void main() {
         expect(await fixture.marker.exists(), isFalse);
         await fixture.stopParent();
         await fixture.waitStatus('completed');
+        expect((await _json(fixture.status))?['previousExitCode'], 0);
         expect(await _digest(fixture.installedExe), await _digest(newExe));
         expect((await _json(fixture.marker))?['version'], '14');
         await fixture.assertUserFiles();
         expect(await fixture.log.readAsString(), contains('completed:'));
       },
     );
+
+    test(
+      'an unobservable parent refuses update before changing program files',
+      () async {
+        await expectLater(
+          const WindowsUpdateInstaller().launch(
+            stage: fixture.stage,
+            manifest: fixture.manifest,
+            installDirectory: fixture.install.path,
+            currentPid: 2147483647,
+            statusFile: fixture.status.path,
+          ),
+          throwsA(isA<WindowsUpdateException>()),
+        );
+        expect(await _digest(fixture.installedExe), await _digest(oldExe));
+        expect(await fixture.marker.exists(), isFalse);
+        await fixture.assertUserFiles();
+      },
+    );
+
+    test('an abnormal old exit is not reported as a clean update', () async {
+      await fixture.launch();
+      await fixture.stopParent(abnormal: true);
+      await fixture.waitStatus('completed_with_exit_error');
+      expect((await _json(fixture.status))?['previousExitCode'], isNot(0));
+      expect(await _digest(fixture.installedExe), await _digest(newExe));
+      await fixture.assertUserFiles();
+    });
 
     test(
       'preflight failure refuses handoff even with a stale waiting status',

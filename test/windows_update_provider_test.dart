@@ -421,6 +421,33 @@ void main() {
     });
   });
 
+  test(
+    'installed update with an abnormal previous exit remains a visible failure',
+    () async {
+      await File(
+        '${root.path}${Platform.pathSeparator}update-status.json',
+      ).writeAsString(
+        '{"status":"completed_with_exit_error","version":"1.2.0.6","previousExitCode":-1073740771}',
+      );
+      await container.read(windowsUpdateProvider.notifier).check();
+      expect(container.read(windowsUpdateProvider).installFailed, isTrue);
+      expect(
+        container.read(windowsUpdateProvider).installResult,
+        contains('未正常退出'),
+      );
+    },
+  );
+
+  test('a completed label cannot hide a recorded nonzero exit', () async {
+    await File(
+      '${root.path}${Platform.pathSeparator}update-status.json',
+    ).writeAsString(
+      '{"status":"completed","version":"1.2.0.6","previousExitCode":1}',
+    );
+    await container.read(windowsUpdateProvider.notifier).check();
+    expect(container.read(windowsUpdateProvider).installFailed, isTrue);
+  });
+
   test('cancelled handoff is a nonfatal final result', () async {
     await File(
       '${root.path}${Platform.pathSeparator}update-status.json',

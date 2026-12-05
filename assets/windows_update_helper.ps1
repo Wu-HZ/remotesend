@@ -16,6 +16,8 @@ $logFile = [IO.Path]::ChangeExtension($StatusFile, '.log')
 $copied = New-Object 'System.Collections.Generic.List[string]'
 $wasStopped = $false
 $started = $null
+$previousProcess = $null
+$previousExitCode = $null
 
 function Write-UpdateLog([string]$message) {
   try {
@@ -52,6 +54,7 @@ function Write-UpdateStatus([string]$state, [string]$message) {
   $json = @{
     status = $state; version = $Version; message = $message
     launchToken = $LaunchToken; helperPid = $PID
+    previousProcessId = $ProcessIdToWait; previousExitCode = $previousExitCode
   } | ConvertTo-Json -Compress
   Write-AtomicJson $StatusFile $json
   if ($HandoffFile) { Write-AtomicJson $HandoffFile $json }
@@ -112,13 +115,20 @@ try {
     Write-UpdateStatus 'validated' '更新包和安装目录有效；未修改程序'
     exit 0
   }
+  # Hold the original process handle before acknowledging ownership. Looking
+  # up only the PID after exit loses its exit code (and can observe PID reuse).
+  $previousProcess = Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue
+  if ($null -eq $previousProcess) { throw '无法确认待退出的程序，未修改文件' }
+  $null = $previousProcess.Handle
   Write-UpdateStatus 'waiting' '更新助手已接管，正在等待程序退出'
   for ($attempt = 0; $attempt -lt 180; $attempt++) {
     if ([IO.File]::Exists($cancelFile)) {
       Write-UpdateStatus 'cancelled' '已取消更新，未修改程序'
       exit 0
     }
-    if (-not (Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue)) {
+    if ($previousProcess.WaitForExit(0)) {
+      $previousExitCode = $previousProcess.ExitCode
+      Write-UpdateLog ('old-process-exited pid=' + $ProcessIdToWait + ' code=' + $previousExitCode)
       $wasStopped = $true
       break
     }
@@ -161,7 +171,11 @@ try {
   Start-Sleep -Seconds 4
   $started.Refresh()
   if ($started.HasExited) { throw '新版本未能启动，正在恢复旧版本' }
-  Write-UpdateStatus 'completed' '更新已安装并启动'
+  if ($null -eq $previousExitCode -or $previousExitCode -ne 0) {
+    Write-UpdateStatus 'completed_with_exit_error' ('新版已安装，但旧进程异常退出，退出码：' + $previousExitCode)
+  } else {
+    Write-UpdateStatus 'completed' '更新已安装并启动'
+  }
   # Antivirus or a locked staging file can prevent cleanup. This is not an
   # installation failure and must never roll back a healthy, running new app.
   try { [IO.Directory]::Delete($StageDir, $true) }

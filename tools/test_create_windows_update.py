@@ -32,6 +32,11 @@ class ShutdownProbePublishingTest(unittest.TestCase):
                 publisher.create_manifest(package, '1.2.0.16', '', self.key)
             process.assert_not_called()
 
+    def test_full_app_integration_driver_is_never_signed_for_production(self):
+        package = self.archive(b'AOT fixture: Isolated Windows update integration')
+        with self.assertRaisesRegex(ValueError, 'probe AOT'):
+            publisher.create_manifest(package, '1.2.0.17', '', self.key)
+
     def test_nonprobe_keeps_the_existing_exe_version_gate(self):
         package = self.archive(b'ordinary app fixture')
         with patch.object(publisher.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as process:

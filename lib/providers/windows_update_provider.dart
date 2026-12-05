@@ -144,10 +144,20 @@ class WindowsUpdateNotifier extends StateNotifier<WindowsUpdateState> {
           installResult: (decoded['message'] ?? '已取消更新，未修改程序').toString(),
           installFailed: false,
         );
-      } else if (decoded['status'] == 'completed' &&
+      } else if ((decoded['status'] == 'completed' ||
+              decoded['status'] == 'completed_with_exit_error') &&
           WindowsUpdateManifest.compareVersions(reported, installedVersion) <=
               0) {
-        state = state.copyWith(installResult: '上一次更新已完成', installFailed: false);
+        final exitCode = decoded['previousExitCode'];
+        final abnormal =
+            decoded['status'] == 'completed_with_exit_error' ||
+            (exitCode is int && exitCode != 0);
+        state = state.copyWith(
+          installResult: abnormal
+              ? '新版已安装，但旧进程未正常退出（退出码：${exitCode ?? '未知'}）。请保留更新诊断日志。'
+              : '上一次更新已完成',
+          installFailed: abnormal,
+        );
       } else {
         return false;
       }
