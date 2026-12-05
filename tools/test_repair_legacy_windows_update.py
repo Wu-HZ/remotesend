@@ -85,7 +85,34 @@ class LegacyRepairSafetyTest(unittest.TestCase):
             identity.return_value.close.assert_called_once()
             self.assertFalse((Path(result['recoveryDirectory'])/'stage/cancel-update').exists())
 
+    def test_v10_recovery_uses_signed_new_helper_not_the_broken_installed_copy(self):
+        package,manifest=self.package()
+        install=self.root/'actual-install';install.mkdir()
+        (install/'remote_send.exe').write_bytes(b'original v10 executable')
+        old_helper=install/'data/flutter_assets/assets/windows_update_helper.ps1'
+        old_helper.parent.mkdir(parents=True)
+        old_helper.write_bytes(b'old helper without UTF-8 BOM')
+        private_config=b'{"localUploadApiToken":"synthetic-test-value","portableMode":true}'
+        (install/'config.json').write_bytes(private_config)
+        def acknowledge(stage,target,release,parent,status):
+            self.assertEqual(target,install)
+            self.assertEqual((stage/'apply-update.ps1').read_bytes(),b'\xef\xbb\xbf'+b'fixture')
+            self.assertEqual((stage/'app/data/flutter_assets/assets/windows_update_helper.ps1').read_bytes(),b'fixture')
+            self.assertEqual(old_helper.read_bytes(),b'old helper without UTF-8 BOM')
+            return 123
+        with patch.object(repair,'OfflineLegacy',autospec=True) as identity, patch.object(repair,'file_version',return_value=(1,2,0,17)), patch.object(repair,'start_helper',side_effect=acknowledge):
+            identity.return_value.version=(1,2,0,10)
+            identity.return_value.pid=456
+            result=repair.repair(package,manifest,install,None,confirmed_idle=True,recovery_root=self.root/'recovery')
+        recovery=Path(result['recoveryDirectory'])
+        self.assertEqual(result['status'],'handoff-ready')
+        self.assertEqual(result['sourceVersion'],'1.2.0.10')
+        self.assertEqual((recovery/'original-program/remote_send.exe').read_bytes(),b'original v10 executable')
+        self.assertEqual((recovery/'private-user-backup/config.json').read_bytes(),private_config)
+        self.assertEqual((install/'config.json').read_bytes(),private_config)
+
     def test_modern_and_unrelated_versions_are_not_force_closed(self):
+        self.assertTrue(repair.legacy_version_allowed((1,2,0,10)))
         self.assertTrue(repair.legacy_version_allowed((1,2,0,15)))
         for version in [(1,2,0,16),(1,2,0,17),(2,0,0,1),(1,1,0,15),(1,2,0,0)]:
             self.assertFalse(repair.legacy_version_allowed(version))

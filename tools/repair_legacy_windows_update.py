@@ -287,7 +287,8 @@ def repair(package, manifest_file, install, pid, *, confirmed_idle=False, recove
         legacy.assert_identity()
         if pid is None:
             # The CLI is the pinned parent in offline mode. It exits normally
-            # after this response; the independent GUI waits for the final file.
+            # after this response; the caller must audit the final status,
+            # installed file hashes and the actual installation's new process.
             stopped = True
             return dict(status='handoff-ready', version=manifest['version'],
                         sourceVersion='.'.join(map(str, legacy.version)),
