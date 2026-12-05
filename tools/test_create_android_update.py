@@ -10,13 +10,14 @@ import zipfile
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,PublicFormat,NoEncryption
 import create_android_update as publisher
+from test_android_native_alignment import elf64
 
 
 class AndroidPublishingTest(unittest.TestCase):
     def setUp(self):
         self.temp=TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name);self.apk=self.root/'candidate.apk';self.old=self.root/'previous.apk'
-        with zipfile.ZipFile(self.apk,'w') as archive:archive.writestr('lib/arm64-v8a/libapp.so',b'fixture')
+        with zipfile.ZipFile(self.apk,'w',zipfile.ZIP_DEFLATED) as archive:archive.writestr('lib/arm64-v8a/libapp.so',elf64())
         self.old.write_bytes(b'previous fixture')
         self.key=Ed25519PrivateKey.generate();self.key_file=self.root/'test-only.pem'
         self.key_file.write_bytes(self.key.private_bytes(Encoding.PEM,PrivateFormat.PKCS8,NoEncryption()))
@@ -24,7 +25,7 @@ class AndroidPublishingTest(unittest.TestCase):
         self.pub.start();self.addCleanup(self.pub.stop)
         self.cert='a'*64
 
-    def metadata(self,path):return (publisher.PACKAGE_NAME,15 if path==self.old else 20,'1.2.0',self.cert)
+    def metadata(self,path,**_):return (publisher.PACKAGE_NAME,15 if path==self.old else 20,'1.2.0',self.cert)
 
     def create(self):return publisher.create_manifest(self.apk,'1.2.0.20','candidate',self.key_file,self.old)
 
@@ -41,7 +42,7 @@ class AndroidPublishingTest(unittest.TestCase):
 
     def test_certificate_change_downgrade_and_wrong_previous_package_are_rejected(self):
         for previous in [(publisher.PACKAGE_NAME,15,'1.2.0','b'*64),(publisher.PACKAGE_NAME,20,'1.2.0',self.cert),('other.app',15,'1.2.0',self.cert)]:
-            with patch.object(publisher,'apk_metadata',side_effect=lambda p: previous if p==self.old else self.metadata(p)):
+            with patch.object(publisher,'apk_metadata',side_effect=lambda p,**_: previous if p==self.old else self.metadata(p)):
                 with self.assertRaisesRegex(ValueError,'compatible update'):self.create()
 
     def test_release_limits_fail_before_signing(self):

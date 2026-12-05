@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import zipfile
 
@@ -52,12 +53,55 @@ def android_build_tool(name: str) -> Path:
     raise ValueError(f'Android build tool {name} is unavailable')
 
 
-def apk_metadata(apk: Path) -> tuple[str, int, str, str]:
+def verify_native_alignment(apk: Path) -> list[dict]:
+    """Reject 4 KiB-only arm64 ELF/ZIP layout before a release can be signed."""
+    result = []
+    with zipfile.ZipFile(apk) as archive, apk.open('rb') as source:
+        for info in archive.infolist():
+            if not info.filename.startswith('lib/arm64-v8a/') or not info.filename.endswith('.so'):
+                continue
+            data = archive.read(info)
+            if len(data) < 64 or data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 183:
+                raise ValueError('Invalid arm64 ELF: ' + info.filename)
+            offset = struct.unpack_from('<Q', data, 32)[0]
+            entry_size, count = struct.unpack_from('<HH', data, 54)
+            if entry_size < 56 or not 0 < count <= 1024 or offset + entry_size * count > len(data):
+                raise ValueError('Invalid ELF program headers: ' + info.filename)
+            alignments = []
+            for index in range(count):
+                header = struct.unpack_from('<IIQQQQQQ', data, offset + index * entry_size)
+                if header[0] != 1:
+                    continue
+                alignment = header[7]
+                if (alignment < 16384 or alignment & (alignment - 1) or
+                        (header[3] - header[2]) % 16384 or
+                        header[2] + header[5] > len(data) or header[5] > header[6]):
+                    raise ValueError('ELF lacks 16 KiB page support: ' + info.filename)
+                alignments.append(alignment)
+            if not alignments:
+                raise ValueError('ELF has no loadable segments: ' + info.filename)
+            if info.compress_type == zipfile.ZIP_STORED:
+                source.seek(info.header_offset)
+                local = source.read(30)
+                if len(local) != 30 or local[:4] != b'PK\x03\x04':
+                    raise ValueError('Invalid ZIP local header')
+                name_size, extra_size = struct.unpack_from('<HH', local, 26)
+                if (info.header_offset + 30 + name_size + extra_size) % 16384:
+                    raise ValueError('Uncompressed native library is not 16 KiB ZIP aligned: ' + info.filename)
+            result.append({'library': info.filename, 'loadAlignments': alignments})
+    if not result:
+        raise ValueError('APK has no arm64 native libraries')
+    return result
+
+
+def apk_metadata(apk: Path, *, require_16k: bool = True) -> tuple[str, int, str, str]:
     if not apk.is_file() or apk.stat().st_size <= 0 or apk.stat().st_size > 1024 ** 3:
         raise ValueError('APK does not exist or exceeds 1 GiB')
     with zipfile.ZipFile(apk) as z:
         if z.testzip() is not None or 'lib/arm64-v8a/libapp.so' not in z.namelist():
             raise ValueError('APK failed ZIP CRC or has no arm64 application code')
+    if require_16k:
+        verify_native_alignment(apk)
     aapt = subprocess.run([str(android_build_tool('aapt')), 'dump', 'badging', str(apk)],
                           capture_output=True, text=True, check=True)
     meta = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", aapt.stdout)
@@ -86,7 +130,9 @@ def create_manifest(apk: Path, version: str, notes: str, key: Path,
     if package != PACKAGE_NAME or code <= 0 or code != int(version.split('.')[-1]) or name != '.'.join(version.split('.')[:3]):
         raise ValueError('APK identity or version does not match the signed manifest')
     if previous_apk is not None:
-        old_package, old_code, _, old_cert = apk_metadata(previous_apk)
+        # The old cert/version remain the trust boundary even if historical
+        # APKs predate 16 KiB support. Only the NEW release must pass this gate.
+        old_package, old_code, _, old_cert = apk_metadata(previous_apk, require_16k=False)
         if old_package != package or old_cert != cert or code <= old_code:
             raise ValueError('APK is not a compatible update of the previous release')
     private = load_pem_private_key(key.read_bytes(), password=None)

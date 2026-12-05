@@ -42,7 +42,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - run: pip install Pillow
+      - run: pip install Pillow cryptography
 
       - uses: actions/setup-java@v4
         with:
@@ -58,7 +58,7 @@ jobs:
       - run: flutter pub get
       - run: flutter gen-l10n
       - run: python generate_icon.py
-      - run: flutter build apk --release --target-platform android-arm64
+      - run: python tools/build_android_release.py --output build/artifacts/RemoteSend-Android-verification-arm64.apk --report build/artifacts/android-verification.json
 
       # Application APKs are delivered through RemoteSend after the local
       # build succeeds and its upload actually completes.

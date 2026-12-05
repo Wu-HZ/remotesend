@@ -160,8 +160,8 @@ python generate_icon.py
 # Windows
 flutter build windows --release
 
-# Android
-flutter build apk --release --target-platform android-arm64
+# Android（对所有 Cargokit Rust 库设置 16KB 页链接参数并校验产物）
+python tools/build_android_release.py --output build/artifacts/RemoteSend-Android-arm64.apk
 ```
 
 ## 配置
