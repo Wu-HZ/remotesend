@@ -2,7 +2,7 @@
 
 ## 用户只需要一个完整包
 
-Windows 线上为 `1.2.0+19`，Android 线上为 v15；当前源码准备双端 `1.2.0+21` 正式候选，发布前检查阶段不切换线上清单。v19 已由用户在实际安装目录完成 v18→v19 软件内更新验收；v21 收敛下载页链接、Android 16KB 原生页兼容和静态检查问题，不引入新功能，不自动替用户安装。**新安装、手动覆盖、软件内更新使用同一个完整 ZIP**，不是补丁包，也不再另行分发兼容助手。
+Windows 线上为 `1.2.0+19`，Android 线上为 v15；当前源码准备双端 `1.2.0+22` 正式候选，发布前检查阶段不切换线上清单。v19 已由用户在实际安装目录完成 v18→v19 软件内更新验收；v22 收敛下载页链接、Android 16KB 原生页兼容、Kotlin/AGP 构建工具兼容和静态检查问题，不引入新功能，不自动替用户安装。**新安装、手动覆盖、软件内更新使用同一个完整 ZIP**，不是补丁包，也不再另行分发兼容助手。
 
 - 新用户：[下载页](https://lizhien.tail3fef83.ts.net:8443/updates/remotesend/index.html)（[局域网入口](https://172.16.100.250:8443/updates/remotesend/index.html)）→ 下载 Windows 完整便携版 → 解压 → 运行 `remote_send.exe`。无需先安装 RemoteSend、Python 或开发工具，不提权。
 - 已有用户：设置 → 检查更新 → 确认安装并重启。自动下载可以关闭；不会自动安装。
@@ -29,12 +29,12 @@ Windows 线上为 `1.2.0+19`，Android 线上为 v15；当前源码准备双端 
 flutter build windows --release --target=lib/main.dart
 python tools/package_windows_release.py \
   --bundle build/windows/x64/runner/Release \
-  --version 1.2.0.21 \
-  --output build/artifacts/RemoteSend-Windows-v1.2.0-build21.zip \
+  --version 1.2.0.22 \
+  --output build/artifacts/RemoteSend-Windows-v1.2.0-build22.zip \
   --report build/artifacts/windows-package-report.json
 python tools/create_windows_update.py \
-  build/artifacts/RemoteSend-Windows-v1.2.0-build21.zip \
-  --version 1.2.0.21 --notes "本版更新说明" \
+  build/artifacts/RemoteSend-Windows-v1.2.0-build22.zip \
+  --version 1.2.0.22 --notes "本版更新说明" \
   --output build/artifacts/app-update.json
 ```
 

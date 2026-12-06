@@ -6,7 +6,7 @@ import unittest
 import zipfile
 
 from create_android_update import verify_native_alignment
-from build_android_release import android_environment
+from build_android_release import android_environment,rejected_compiler_diagnostic
 
 
 def elf64(alignment=16384,vaddr=0):
@@ -58,6 +58,10 @@ class AndroidNativeAlignmentTest(unittest.TestCase):
         self.assertEqual(original,{'CARGO_ENCODED_RUSTFLAGS':'-C\x1fopt-level=z'})
         self.assertIn('link-arg=-Wl,-z,max-page-size=16384',result['CARGO_ENCODED_RUSTFLAGS'].split('\x1f'))
         self.assertTrue(result['CARGO_ENCODED_RUSTFLAGS'].startswith(original['CARGO_ENCODED_RUSTFLAGS']))
+
+    def test_kotlin_metadata_error_is_not_hidden_by_zero_gradle_exit(self):
+        self.assertTrue(rejected_compiler_diagnostic('e: Module was compiled with an incompatible version of Kotlin.'))
+        self.assertFalse(rejected_compiler_diagnostic('BUILD SUCCESSFUL; deprecated API warning'))
 
     def test_ambiguous_plain_rustflags_are_not_silently_dropped(self):
         with self.assertRaisesRegex(ValueError,'CARGO_ENCODED_RUSTFLAGS'):

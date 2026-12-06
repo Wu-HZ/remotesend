@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 from create_android_update import apk_metadata,verify_native_alignment
 
@@ -28,7 +29,12 @@ def android_environment(parent):
     return env
 
 
+def rejected_compiler_diagnostic(output):
+    return 'incompatible version of Kotlin' in output
+
+
 def main():
+    if hasattr(sys.stdout,'reconfigure'):sys.stdout.reconfigure(encoding='utf-8',errors='replace')
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--flutter',default=shutil.which('flutter') or 'flutter')
     parser.add_argument('--output',type=Path)
@@ -40,7 +46,11 @@ def main():
     if not match:raise ValueError('pubspec version is missing')
     if args.output and args.output.exists():raise ValueError('Refusing to overwrite a delivered candidate')
     flutter=str(Path(args.flutter).resolve()) if Path(args.flutter).is_file() else args.flutter
-    subprocess.run([flutter,'build','apk','--release','--no-pub','--target=lib/main.dart','--target-platform','android-arm64'],cwd=root,env=android_environment(os.environ),check=True)
+    built=subprocess.run([flutter,'build','apk','--release','--no-pub','--target=lib/main.dart','--target-platform','android-arm64'],cwd=root,env=android_environment(os.environ),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace')
+    print(built.stdout,end='')
+    built.check_returncode()
+    if rejected_compiler_diagnostic(built.stdout):
+        raise ValueError('Kotlin metadata diagnostic prevents release verification, even if Gradle returned zero')
     apk=root/'build/app/outputs/flutter-apk/app-release.apk'
     package,code,name,cert=apk_metadata(apk)
     if package!='com.remotesend.remote_send' or name!=match[1] or code!=int(match[2]):raise ValueError('APK identity/version does not match source')
