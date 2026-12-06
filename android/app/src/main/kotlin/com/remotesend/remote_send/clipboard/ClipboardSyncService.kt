@@ -50,10 +50,16 @@ class ClipboardSyncService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) { stop(this); return START_NOT_STICKY }
-        if (engine != null) return START_STICKY
         try {
             val config = ClipboardSyncVault.load(this)?.let(::JSONObject)
-            check(config?.optBoolean("enabled") == true)
+            if (config?.optBoolean("enabled") != true) {
+                disposeEngine(); stopSelf(); return START_NOT_STICKY
+            }
+            if (intent?.action == RECONFIGURE) {
+                disposeEngine()
+                ClipboardSyncStatusBus.publish(mapOf("phase" to "connecting"))
+            }
+            if (engine != null) return START_STICKY
             val loader = FlutterInjector.instance().flutterLoader()
             loader.startInitialization(this); loader.ensureInitializationComplete(this, null)
             // Register only path_provider plus the two explicit channels: the
@@ -76,13 +82,18 @@ class ClipboardSyncService : Service() {
         running = false
         try { unregisterReceiver(lockReceiver) } catch (_: Exception) { }
         // Cancel root requests before killing Dart; no late platform write survives its owner.
-        root?.dispose(); root = null
-        channel?.dispose(); channel = null
-        engine?.destroy(); engine = null
+        disposeEngine()
         if (ClipboardSyncStatusBus.status["phase"] != "error") ClipboardSyncStatusBus.publish(mapOf("phase" to "stopped"))
         super.onDestroy()
     }
+    private fun disposeEngine() {
+        // Retire incoming callbacks before root cancellation can wake old Dart.
+        channel?.dispose(); channel = null
+        root?.dispose(); root = null
+        engine?.destroy(); engine = null
+    }
     companion object {
+        private const val RECONFIGURE = "remotesend.clipboard.RECONFIGURE"
         private const val CHANNEL = "remotesend_clipboard_sync"
         private const val STOP = "remotesend.clipboard.STOP"
         @Volatile var lockEpoch = 0L
@@ -98,6 +109,12 @@ class ClipboardSyncService : Service() {
                 val intent = Intent(context, ClipboardSyncService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
             } catch (error: Exception) { ClipboardSyncVault.disable(context); throw error }
+        }
+        fun reconfigure(context: Context) {
+            // Reconfigure only the existing foreground owner; never enable or
+            // start a stopped session as a side effect of editing the name.
+            if (!running || ClipboardSyncVault.load(context)?.let(::JSONObject)?.optBoolean("enabled") != true) return
+            context.startService(Intent(context, ClipboardSyncService::class.java).setAction(RECONFIGURE))
         }
         fun stop(context: Context) {
             var failed = false

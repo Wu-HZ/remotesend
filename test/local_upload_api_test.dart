@@ -409,62 +409,70 @@ void main() {
     },
   );
 
-  test('manual connection fallback does not consume queued API jobs', () async {
-    final temp = await Directory.systemTemp.createTemp('remotesend_mixed_');
-    final file = File('${temp.path}${Platform.pathSeparator}mixed.apk');
-    await file.writeAsString('build');
-    final server = ServerConfig(
-      id: 'files',
-      name: 'files',
-      serverUrl: 'https://example.invalid',
-      username: 'user',
-      password: 'pass',
-      createdAt: DateTime(2026),
-    );
-    final service = _Service();
-    final container = ProviderContainer(
-      overrides: [
-        configProvider.overrideWith(
-          (ref) => _Config(
-            AppConfig(servers: [server], activeFilesServerId: server.id),
+  test(
+    'manual and API failures retain independent source-bound queue jobs',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('remotesend_mixed_');
+      final file = File('${temp.path}${Platform.pathSeparator}mixed.apk');
+      await file.writeAsString('build');
+      final server = ServerConfig(
+        id: 'files',
+        name: 'files',
+        serverUrl: 'https://example.invalid',
+        username: 'user',
+        password: 'pass',
+        createdAt: DateTime(2026),
+      );
+      final service = _Service();
+      final container = ProviderContainer(
+        overrides: [
+          configProvider.overrideWith(
+            (ref) => _Config(
+              AppConfig(servers: [server], activeFilesServerId: server.id),
+            ),
           ),
-        ),
-        webDavFilesServiceProvider.overrideWithValue(service),
-      ],
-    );
-    try {
-      final queue = container.read(uploadQueueProvider.notifier);
-      await queue.addFiles([file.path]);
-      final id = await queue.addAutomatedFile(
-        file.path,
-        remoteName: 'unique.apk',
+          webDavFilesServiceProvider.overrideWithValue(service),
+        ],
       );
-      expect(service.calls.length, 1);
-      service.calls.first.complete(
-        const WebDavResult.failure(
-          WebDavConnectionException(message: 'offline'),
-        ),
-      );
-      await _until(() => service.calls.length == 2);
-      expect(container.read(pendingUploadProvider).filePaths, [file.path]);
-      expect(container.read(uploadQueueProvider).items.single.id, id);
-      expect(container.read(uploadQueueProvider).totalBytes, 5);
-      service.calls.last.complete(
-        const WebDavResult.failure(
-          WebDavConnectionException(message: 'offline'),
-        ),
-      );
-      await _until(
-        () =>
-            container.read(uploadQueueProvider).items.single.status ==
-            UploadStatus.failed,
-      );
-      expect(container.read(pendingUploadProvider).filePaths, [file.path]);
-    } finally {
-      container.dispose();
-      await temp.delete(recursive: true);
-    }
-  });
+      try {
+        final queue = container.read(uploadQueueProvider.notifier);
+        await queue.addFiles([file.path]);
+        final id = await queue.addAutomatedFile(
+          file.path,
+          remoteName: 'unique.apk',
+        );
+        expect(service.calls.length, 1);
+        service.calls.first.complete(
+          const WebDavResult.failure(
+            WebDavConnectionException(message: 'offline'),
+          ),
+        );
+        await _until(() => service.calls.length == 2);
+        expect(container.read(pendingUploadProvider).filePaths, isEmpty);
+        expect(container.read(uploadQueueProvider).items.last.id, id);
+        expect(
+          container.read(uploadQueueProvider).items.first.status,
+          UploadStatus.failed,
+        );
+        expect(container.read(uploadQueueProvider).totalBytes, 10);
+        service.calls.last.complete(
+          const WebDavResult.failure(
+            WebDavConnectionException(message: 'offline'),
+          ),
+        );
+        await _until(
+          () =>
+              container.read(uploadQueueProvider).items.last.status ==
+              UploadStatus.failed,
+        );
+        expect(container.read(uploadQueueProvider).failedCount, 2);
+        expect(container.read(pendingUploadProvider).filePaths, isEmpty);
+      } finally {
+        container.dispose();
+        await temp.delete(recursive: true);
+      }
+    },
+  );
 
   test(
     'automated queue jobs remain failed, rather than silently falling back to UI',

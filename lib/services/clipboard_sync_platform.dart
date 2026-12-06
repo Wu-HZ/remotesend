@@ -21,6 +21,15 @@ class ClipboardSyncPlatform {
 
   Future<void> save(ClipboardSyncConfig value) =>
       methods.invokeMethod<void>('save', {'value': jsonEncode(value.toJson())});
+  Future<ClipboardSyncConfig?> renameAndroid(String name) async {
+    final value = await methods.invokeMethod<String>('rename', {'name': name});
+    return value == null
+        ? null
+        : ClipboardSyncConfig.fromJson(
+            Map<String, dynamic>.from(jsonDecode(value) as Map),
+          );
+  }
+
   Future<void> startAndroid() => methods.invokeMethod<void>('start');
   Future<void> stopAndroid() => methods.invokeMethod<void>('stop');
   Future<void> abortAndroid() => methods.invokeMethod<void>('abort');

@@ -19,6 +19,7 @@ import 'package:remote_send/providers/camera_capture_provider.dart';
 import 'package:remote_send/providers/config_provider.dart';
 import 'package:remote_send/providers/download_path_provider.dart';
 import 'package:remote_send/providers/download_state_provider.dart';
+import 'package:remote_send/providers/download_cache_provider.dart';
 import 'package:remote_send/providers/pending_upload_provider.dart';
 import 'package:remote_send/providers/webdav_provider.dart';
 import 'package:remote_send/screens/file_depot_screen.dart';
@@ -83,6 +84,8 @@ class _Files extends WebDavService {
   Future<WebDavResult<int>> downloadFolder(
     String remoteFolderName,
     String localFolderPath, {
+    CancelToken? cancelToken,
+    void Function(RemoteFileInfo, WebDavResult<bool>)? onFileResult,
     void Function(List<RemoteFileInfo>)? onFilesCollected,
     void Function(String, int, int, int, int)? onProgress,
   }) async {
@@ -390,6 +393,60 @@ void main() {
     await waitForDownloads(tester, 2);
     expect(service.downloadedPaths, ['a.txt', 'folder']);
   });
+
+  testWidgets(
+    'cached directory exposes explicit download-again instead of blocking refresh',
+    (tester) async {
+      await show(tester);
+      Future<void> menu() async {
+        await tester.tap(find.byKey(const ValueKey('file-actions-folder')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(PopupMenuItem<String>, '下载文件夹'));
+        await tester.pumpAndSettle();
+      }
+
+      await menu();
+      await waitForDownloads(tester, 1);
+      for (
+        var i = 0;
+        i < 200 && container.read(downloadCacheProvider).entries.isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(container.read(downloadCacheProvider).entries, isNotEmpty);
+      for (
+        var i = 0;
+        i < 100 && find.byType(SnackBar).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      ScaffoldMessenger.of(
+        tester.element(find.byType(FileDepotScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await menu();
+      for (var i = 0; i < 30 && find.text('重新下载').evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(service.downloadedPaths, ['folder']);
+      expect(find.text('重新下载'), findsOneWidget);
+      await tester.tap(find.text('重新下载'));
+      await tester.pumpAndSettle();
+      await waitForDownloads(tester, 2);
+      expect(service.downloadedPaths, ['folder', 'folder']);
+    },
+  );
 
   testWidgets('upload to another server stages every selected file', (
     tester,

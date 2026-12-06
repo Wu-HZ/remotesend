@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/app_config.dart';
 import '../models/server_config.dart';
@@ -69,11 +70,12 @@ class ConfigService {
     }
 
     // Try SharedPreferences
-    final prefsConfig = _loadFromPrefs();
+    final prefsConfig = await _loadFromPrefs();
 
     // On desktop, if no config exists at all, default to portable
     // so new users don't leave traces in system directories
     if (_portableConfigFile != null &&
+        _prefs?.containsKey(_prefsKeyConfig) != true &&
         prefsConfig.servers.isEmpty &&
         !_portableConfigFile!.existsSync()) {
       final defaultConfig = AppConfig(portableMode: true);
@@ -92,6 +94,11 @@ class ConfigService {
     if (config.portableMode && _portableConfigFile != null) {
       return _saveToPortableFile(config);
     } else {
+      // A preceding mode change may have failed while newer edits were queued.
+      // Never report prefs success while an older portable file still wins at restart.
+      if (_portableConfigFile?.existsSync() == true) {
+        return disablePortableMode(config);
+      }
       return _saveToPrefs(config);
     }
   }
@@ -151,7 +158,7 @@ class ConfigService {
 
   // Private methods
 
-  AppConfig _loadFromPrefs() {
+  Future<AppConfig> _loadFromPrefs() async {
     final prefs = _prefs;
     if (prefs == null) return AppConfig();
 
@@ -176,7 +183,7 @@ class ConfigService {
     return AppConfig();
   }
 
-  AppConfig _migrateFromPrefsV1(SharedPreferences prefs) {
+  Future<AppConfig> _migrateFromPrefsV1(SharedPreferences prefs) async {
     final serverUrl = prefs.getString(_prefsKeyServerUrl) ?? '';
     final username = prefs.getString(_prefsKeyUsername) ?? '';
     final password = prefs.getString(_prefsKeyPassword) ?? '';
@@ -215,8 +222,7 @@ class ConfigService {
     );
 
     // Save migrated config and clean up legacy keys
-    _saveToPrefs(config);
-    _cleanupLegacyPrefsKeys(prefs);
+    if (await _saveToPrefs(config)) await _cleanupLegacyPrefsKeys(prefs);
 
     return config;
   }
@@ -233,8 +239,7 @@ class ConfigService {
     if (prefs == null) return false;
 
     try {
-      await prefs.setString(_prefsKeyConfig, config.toJsonString());
-      return true;
+      return await prefs.setString(_prefsKeyConfig, config.toJsonString());
     } catch (e) {
       return false;
     }
@@ -243,11 +248,20 @@ class ConfigService {
   Future<bool> _saveToPortableFile(AppConfig config) async {
     if (_portableConfigFile == null) return false;
 
+    final target = _portableConfigFile!;
+    final temp = File('${target.path}.${const Uuid().v4()}.tmp');
     try {
-      await _portableConfigFile!.writeAsString(config.toJsonString());
+      await temp.writeAsString(config.toJsonString(), flush: true);
+      await temp.rename(target.path); // same-volume atomic replacement
       return true;
-    } catch (e) {
+    } catch (_) {
       return false;
+    } finally {
+      try {
+        if (await temp.exists()) await temp.delete();
+      } catch (_) {
+        /* Best-effort temp cleanup, never delete the live config. */
+      }
     }
   }
 

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 import '../models/app_config.dart';
 import '../models/gotify_models.dart';
 import '../models/server_config.dart';
@@ -13,6 +15,20 @@ final configServiceProvider = Provider<ConfigService>((ref) {
 /// State notifier for managing app configuration.
 class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
   final ConfigService _configService;
+  Future<void> _saveTail = Future.value();
+  AppConfig? _committed;
+  int _revision = 0;
+
+  AppConfig _normalize(AppConfig config) {
+    final ids = <String>{gotifyTextServerId};
+    final servers = config.servers.map((server) {
+      if (server.id.isNotEmpty && ids.add(server.id)) return server;
+      final id = const Uuid().v4();
+      ids.add(id);
+      return server.copyWith(id: id);
+    }).toList();
+    return config.copyWith(servers: servers).normalizeServerSelections();
+  }
 
   ConfigNotifier(this._configService) : super(const AsyncValue.loading());
 
@@ -22,30 +38,40 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     try {
       await _configService.initialize();
       final config = await _configService.loadConfig();
-      state = AsyncValue.data(config.normalizeServerSelections());
+      if (!mounted) return;
+      _committed = _normalize(config);
+      state = AsyncValue.data(_committed!);
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     }
   }
 
   /// Update and persist configuration.
-  Future<bool> updateConfig(AppConfig newConfig) async {
-    final previousState = state;
-    newConfig = newConfig.normalizeServerSelections();
+  Future<bool> updateConfig(AppConfig newConfig) =>
+      _persist(newConfig, _configService.saveConfig);
 
-    try {
-      state = AsyncValue.data(newConfig);
-      final success = await _configService.saveConfig(newConfig);
-      if (!success) {
-        state = previousState;
-        return false;
+  Future<bool> _persist(
+    AppConfig config,
+    Future<bool> Function(AppConfig) save,
+  ) {
+    _committed ??= state.valueOrNull;
+    final candidate = _normalize(config), revision = ++_revision;
+    state = AsyncValue.data(candidate);
+    final result = Completer<bool>();
+    _saveTail = _saveTail.then((_) async {
+      var success = false;
+      try {
+        success = await save(candidate);
+      } catch (_) {
+        /* Keep usable configuration on storage errors. */
       }
-      return true;
-    } catch (e, st) {
-      state = previousState;
-      state = AsyncValue.error(e, st);
-      return false;
-    }
+      if (success) _committed = candidate;
+      if (mounted && revision == _revision && !success && _committed != null) {
+        state = AsyncValue.data(_committed!);
+      }
+      result.complete(success);
+    });
+    return result.future;
   }
 
   /// Add a new server to the configuration.
@@ -89,23 +115,29 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     // If deleting the active text server, select another one
     String? newTextServerId = currentConfig.activeTextServerId;
     if (currentConfig.activeTextServerId == serverId) {
-      newTextServerId = updatedServers.isNotEmpty ? updatedServers.first.id : null;
+      newTextServerId = updatedServers.isNotEmpty
+          ? updatedServers.first.id
+          : null;
     }
 
     // If deleting the active files server, select another one
     String? newFilesServerId = currentConfig.activeFilesServerId;
     if (currentConfig.activeFilesServerId == serverId) {
-      newFilesServerId = updatedServers.isNotEmpty ? updatedServers.first.id : null;
+      newFilesServerId = updatedServers.isNotEmpty
+          ? updatedServers.first.id
+          : null;
     }
 
-    final newConfig = currentConfig.copyWithNullActiveServers(
-      servers: updatedServers,
-      clearText: newTextServerId == null,
-      clearFiles: newFilesServerId == null,
-    ).copyWith(
-      activeTextServerId: newTextServerId,
-      activeFilesServerId: newFilesServerId,
-    );
+    final newConfig = currentConfig
+        .copyWithNullActiveServers(
+          servers: updatedServers,
+          clearText: newTextServerId == null,
+          clearFiles: newFilesServerId == null,
+        )
+        .copyWith(
+          activeTextServerId: newTextServerId,
+          activeFilesServerId: newFilesServerId,
+        );
 
     return updateConfig(newConfig);
   }
@@ -120,7 +152,9 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     }
 
     // Verify the server exists
-    final serverExists = currentConfig.servers.any((s) => s.id == serverId && s.enabled);
+    final serverExists = currentConfig.servers.any(
+      (s) => s.id == serverId && s.enabled,
+    );
     if (!serverExists) return false;
 
     // Update lastUsed timestamp for the server
@@ -166,7 +200,11 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
   }
 
   /// Set server for a specific feature (text or files).
-  Future<bool> setServerForFeature(String serverId, {required bool forText, required bool forFiles}) async {
+  Future<bool> setServerForFeature(
+    String serverId, {
+    required bool forText,
+    required bool forFiles,
+  }) async {
     if (serverId == gotifyTextServerId) {
       if (forFiles || !forText) return false;
       return switchTextServer(serverId);
@@ -180,7 +218,9 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
 
     final newConfig = currentConfig.copyWith(
       activeTextServerId: forText ? serverId : currentConfig.activeTextServerId,
-      activeFilesServerId: forFiles ? serverId : currentConfig.activeFilesServerId,
+      activeFilesServerId: forFiles
+          ? serverId
+          : currentConfig.activeFilesServerId,
     );
 
     return updateConfig(newConfig);
@@ -191,15 +231,10 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     final currentConfig = state.valueOrNull;
     if (currentConfig == null) return false;
 
-    try {
-      final success = await _configService.enablePortableMode(currentConfig);
-      if (success) {
-        state = AsyncValue.data(currentConfig.copyWith(portableMode: true));
-      }
-      return success;
-    } catch (e) {
-      return false;
-    }
+    return _persist(
+      currentConfig.copyWith(portableMode: true),
+      _configService.enablePortableMode,
+    );
   }
 
   /// Disable portable mode (switch to SharedPreferences).
@@ -207,21 +242,18 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     final currentConfig = state.valueOrNull;
     if (currentConfig == null) return false;
 
-    try {
-      final success = await _configService.disablePortableMode(currentConfig);
-      if (success) {
-        state = AsyncValue.data(currentConfig.copyWith(portableMode: false));
-      }
-      return success;
-    } catch (e) {
-      return false;
-    }
+    return _persist(
+      currentConfig.copyWith(portableMode: false),
+      _configService.disablePortableMode,
+    );
   }
 
   /// Clear all configuration.
   Future<void> clearConfig() async {
-    await _configService.clearConfig();
-    state = AsyncValue.data(AppConfig());
+    await _persist(AppConfig(), (_) async {
+      await _configService.clearConfig();
+      return true;
+    });
   }
 
   /// Export current config as JSON string.
@@ -233,7 +265,7 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
 
   /// Import servers from a JSON config string.
   /// Returns number of newly added servers (skip duplicates by URL).
-  int importFromString(String jsonString) {
+  Future<int> importFromString(String jsonString) async {
     final currentConfig = state.valueOrNull;
     if (currentConfig == null) return 0;
 
@@ -244,10 +276,34 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
       return -1; // parse error
     }
 
-    final existingUrls = currentConfig.servers.map((s) => s.serverUrl).toSet();
-    final newServers = imported.servers
-        .where((s) => !existingUrls.contains(s.serverUrl))
-        .toList();
+    String key(ServerConfig server) {
+      final uri = Uri.tryParse(server.serverUrl.trim());
+      if (uri == null || uri.host.isEmpty) {
+        return '${server.serverUrl}::${server.username}';
+      }
+      return '${uri.replace(host: uri.host.toLowerCase(), path: uri.path.replaceFirst(RegExp(r'/+$'), ''), fragment: '').normalizePath()}::${server.username}';
+    }
+
+    final existingUrls = currentConfig.servers.map(key).toSet();
+    final ids = currentConfig.servers.map((s) => s.id).toSet()
+      ..add(gotifyTextServerId);
+    final newServers = <ServerConfig>[];
+    for (var server in imported.servers) {
+      final uri = Uri.tryParse(server.serverUrl.trim());
+      if (!server.isConfigured ||
+          uri == null ||
+          !['http', 'https'].contains(uri.scheme) ||
+          uri.host.isEmpty ||
+          !existingUrls.add(key(server))) {
+        continue;
+      }
+      if (server.id.isEmpty || !ids.add(server.id)) {
+        final id = const Uuid().v4();
+        ids.add(id);
+        server = server.copyWith(id: id);
+      }
+      newServers.add(server);
+    }
 
     if (newServers.isEmpty) return 0;
 
@@ -260,11 +316,9 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
           currentConfig.activeFilesServerId ?? newServers.first.id,
     );
 
-    // Persist (fire-and-forget, state already updated)
-    state = AsyncValue.data(updated);
-    _configService.saveConfig(updated);
-
-    return newServers.length;
+    return await updateConfig(updated)
+        ? newServers.length
+        : -2; // storage failure, not invalid JSON
   }
 
   /// Toggle whether a server is enabled.
@@ -272,7 +326,9 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     final currentConfig = state.valueOrNull;
     if (currentConfig == null) return false;
 
-    final serverIndex = currentConfig.servers.indexWhere((s) => s.id == serverId);
+    final serverIndex = currentConfig.servers.indexWhere(
+      (s) => s.id == serverId,
+    );
     if (serverIndex == -1) return false;
 
     final server = currentConfig.servers[serverIndex];
@@ -288,15 +344,13 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
     var newConfig = currentConfig.copyWith(servers: updatedServers);
 
     // If disabling the active text server, switch to another enabled server
-    if (disabling &&
-        currentConfig.activeTextServerId == serverId) {
+    if (disabling && currentConfig.activeTextServerId == serverId) {
       final fallback = updatedServers.where((s) => s.enabled).firstOrNull;
       newConfig = newConfig.copyWith(activeTextServerId: fallback?.id);
     }
 
     // If disabling the active files server, switch to another enabled server
-    if (disabling &&
-        currentConfig.activeFilesServerId == serverId) {
+    if (disabling && currentConfig.activeFilesServerId == serverId) {
       final fallback = updatedServers.where((s) => s.enabled).firstOrNull;
       newConfig = newConfig.copyWith(activeFilesServerId: fallback?.id);
     }
@@ -308,9 +362,9 @@ class ConfigNotifier extends StateNotifier<AsyncValue<AppConfig>> {
 /// Provider for the configuration state.
 final configProvider =
     StateNotifierProvider<ConfigNotifier, AsyncValue<AppConfig>>((ref) {
-  final configService = ref.watch(configServiceProvider);
-  return ConfigNotifier(configService);
-});
+      final configService = ref.watch(configServiceProvider);
+      return ConfigNotifier(configService);
+    });
 
 /// Convenience provider to check if config is ready and valid.
 final isConfiguredProvider = Provider<bool>((ref) {
@@ -323,7 +377,8 @@ final isConfiguredProvider = Provider<bool>((ref) {
 
 /// Whether successful transfer records are automatically removed after 5 minutes.
 final autoClearTransferHistoryProvider = Provider<bool>((ref) {
-  return ref.watch(configProvider).valueOrNull?.autoClearTransferHistory ?? true;
+  return ref.watch(configProvider).valueOrNull?.autoClearTransferHistory ??
+      true;
 });
 
 /// Provider for portable mode status.
@@ -362,7 +417,9 @@ final serversListProvider = Provider<List<ServerConfig>>((ref) {
 /// Provider for the list of enabled servers only (used in selector dropdowns).
 final enabledServersProvider = Provider<List<ServerConfig>>((ref) {
   final allServers = ref.watch(serversListProvider);
-  return allServers.where((s) => s.enabled && s.id != gotifyTextServerId).toList();
+  return allServers
+      .where((s) => s.enabled && s.id != gotifyTextServerId)
+      .toList();
 });
 
 /// Provider for the active server for Text Bridge.

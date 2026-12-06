@@ -180,6 +180,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
+  String get downloadAgain => 'Download again';
+
+  @override
   String get cancel => 'Cancel';
 
   @override

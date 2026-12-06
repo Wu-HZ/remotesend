@@ -2421,17 +2421,20 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   void _showAlreadyDownloaded(
     AppLocalizations l10n,
     RemoteFile file,
-    String localPath,
-  ) {
+    String localPath, {
+    VoidCallback? redownload,
+  }) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(l10n.alreadyDownloaded(file.name)),
         action: SnackBarAction(
-          label: l10n.openFolder,
-          onPressed: () => _openDownloadLocation(
-            directory: file.isDirectory ? localPath : p.dirname(localPath),
-          ),
+          label: redownload == null ? l10n.openFolder : l10n.downloadAgain,
+          onPressed:
+              redownload ??
+              () => _openDownloadLocation(
+                directory: file.isDirectory ? localPath : p.dirname(localPath),
+              ),
         ),
       ),
     );
@@ -2544,7 +2547,8 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       );
       if (!mounted) return;
 
-      // Use the download provider
+      final cache = ref.read(downloadCacheProvider.notifier);
+      // Completion metadata must also run when retried from the transfer page.
       final success = await ref
           .read(downloadStateProvider.notifier)
           .downloadFile(
@@ -2552,18 +2556,13 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
             localPath: downloadPath,
             fileSize: file.size,
             serviceOverride: service,
-          );
-      if (!mounted) return;
-
-      if (success) {
-        await ref
-            .read(downloadCacheProvider.notifier)
-            .markDownloaded(
+            onCompleted: () => cache.markDownloaded(
               serverId: server.id,
               file: file,
               localPath: downloadPath,
-            );
-      }
+            ),
+          );
+      if (!mounted) return;
 
       if (mounted && showNotification) {
         // Skip if state was cleared by user during download
@@ -2631,6 +2630,7 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
   Future<void> _downloadFolder(
     AppLocalizations l10n,
     RemoteFile folder, {
+    bool force = false,
     ServerConfig? sourceServer,
     String? configuredDirectory,
     String? sourceRemoteName,
@@ -2659,10 +2659,27 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       final cachedPath = ref
           .read(downloadCacheProvider)
           .localPathFor(serverId: server.id, file: folder);
-      if (cachedPath != null) {
-        _showAlreadyDownloaded(l10n, folder, cachedPath);
+      if (cachedPath != null && !force) {
+        _showAlreadyDownloaded(
+          l10n,
+          folder,
+          cachedPath,
+          redownload: () => _downloadFolder(
+            l10n,
+            folder,
+            force: true,
+            sourceServer: server,
+            configuredDirectory: root,
+            sourceRemoteName: remoteFolderName,
+          ),
+        );
         return;
       }
+      // A forced refresh must not leave an old green cache record if it fails.
+      await ref
+          .read(downloadCacheProvider.notifier)
+          .invalidate(serverId: server.id, file: folder);
+      if (!mounted) return;
       final localFolderPath = await paths.downloadPath(
         configuredDirectory: root,
         server: server,
@@ -2671,25 +2688,21 @@ class _FileDepotScreenState extends ConsumerState<FileDepotScreen> {
       );
       if (!mounted) return;
 
-      // Use the download provider
+      final cache = ref.read(downloadCacheProvider.notifier);
+      // Retried children complete the original directory's metadata transaction.
       final downloadResult = await ref
           .read(downloadStateProvider.notifier)
           .downloadFolder(
             remoteFolderName: remoteFolderName,
             localFolderPath: localFolderPath,
             serviceOverride: service,
-          );
-      if (!mounted) return;
-
-      if (downloadResult.isSuccess) {
-        await ref
-            .read(downloadCacheProvider.notifier)
-            .markDownloaded(
+            onCompleted: () => cache.markDownloaded(
               serverId: server.id,
               file: folder,
               localPath: localFolderPath,
-            );
-      }
+            ),
+          );
+      if (!mounted) return;
 
       if (mounted) {
         if (downloadResult.isSuccess) {

@@ -38,6 +38,14 @@ class RemoteFile {
   }
 }
 
+/// A GET and its strong validator must remain paired for conditional writes.
+class MessageSnapshot {
+  const MessageSnapshot(this.content, {this.eTag, this.exists = true});
+  final String content;
+  final String? eTag;
+  final bool exists;
+}
+
 /// Service for WebDAV operations.
 ///
 /// Handles connection, authentication, and all file operations
@@ -116,6 +124,12 @@ class WebDavService {
     _client!.setConnectTimeout(30000); // 30 seconds for connection
     _client!.setSendTimeout(600000); // 10 minutes for uploads
     _client!.setReceiveTimeout(600000); // 10 minutes for downloads
+  }
+
+  /// Pin credentials/client identity for a transaction, even if selection changes.
+  WebDavService snapshot() {
+    final config = _config;
+    return config == null ? this : (WebDavService()..initialize(config));
   }
 
   /// Disconnect and clear the client.
@@ -703,29 +717,121 @@ class WebDavService {
     }
   }
 
-  /// Write messages file for a specific date.
-  ///
-  /// [date] - Date string in format 'yyyy-MM-dd'.
-  /// [content] - JSON content to write.
-  Future<WebDavResult<bool>> writeMessagesFile(
-    String date,
-    String content,
-  ) async {
-    if (_client == null) {
+  Future<WebDavResult<MessageSnapshot>> readMessageSnapshot(String date) async {
+    final client = _client;
+    if (client == null) {
       return const WebDavResult.failure(
         WebDavConfigException(message: 'Client not initialized'),
       );
     }
-
     try {
-      final remotePath = '$_messagesFolder/$date.json';
-      final bytes = Uint8List.fromList(utf8.encode(content));
-      await _client!.write(remotePath, bytes);
-      return const WebDavResult.success(true);
-    } catch (e) {
-      return WebDavResult.failure(_mapException(e));
+      final response = await client.c.req<List<int>>(
+        client,
+        'GET',
+        '$_messagesFolder/$date.json',
+        optionsHandler: (options) {
+          options.responseType = ResponseType.bytes;
+        },
+      );
+      if (response.statusCode == 404) {
+        return const WebDavResult.success(MessageSnapshot('[]', exists: false));
+      }
+      if (response.statusCode != 200) throw _responseError(response);
+      final tag = response.headers.value('etag');
+      // Weak/missing validators cannot safely protect an existing day's history.
+      if (tag == null || !tag.startsWith('"') || !tag.endsWith('"')) {
+        return const WebDavResult.failure(
+          WebDavConfigException(
+            message: 'Server did not provide a strong ETag for message history',
+            userMessage:
+                'Server cannot safely update history (missing strong ETag). History was not changed.',
+          ),
+        );
+      }
+      return WebDavResult.success(
+        MessageSnapshot(utf8.decode(response.data ?? []), eTag: tag),
+      );
+    } catch (error) {
+      return WebDavResult.failure(_mapException(error));
     }
   }
+
+  Future<WebDavResult<bool>> writeMessageSnapshot(
+    String date,
+    String content,
+    MessageSnapshot snapshot,
+  ) async {
+    final client = _client;
+    if (client == null) {
+      return const WebDavResult.failure(
+        WebDavConfigException(message: 'Client not initialized'),
+      );
+    }
+    try {
+      if (snapshot.exists && snapshot.eTag == null) {
+        return const WebDavResult.failure(
+          WebDavConfigException(message: 'Missing history validator'),
+        );
+      }
+      // A newly configured server may not have the Messages directory yet.
+      // Creating parents does not weaken the conditional create of the day file.
+      if (!snapshot.exists) await client.mkdirAll(_messagesFolder);
+      final response = await client.c.req(
+        client,
+        'PUT',
+        '$_messagesFolder/$date.json',
+        data: Uint8List.fromList(utf8.encode(content)),
+        optionsHandler: (options) {
+          options.headers![snapshot.exists ? 'If-Match' : 'If-None-Match'] =
+              snapshot.exists ? snapshot.eTag : '*';
+          options.headers!['content-type'] = 'application/json; charset=utf-8';
+        },
+      );
+      if (response.statusCode == 412) return const WebDavResult.success(false);
+      if (response.statusCode != 200 &&
+          response.statusCode != 201 &&
+          response.statusCode != 204) {
+        throw _responseError(response);
+      }
+      return const WebDavResult.success(true);
+    } catch (error) {
+      return WebDavResult.failure(_mapException(error));
+    }
+  }
+
+  /// Retry a conditional read/merge/write, never an unconditional replacement.
+  Future<WebDavResult<String>> mutateMessages(
+    String date,
+    List<dynamic> Function(List<dynamic>) change,
+  ) async {
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final read = await readMessageSnapshot(date);
+      if (read.isFailure) return WebDavResult.failure(read.error);
+      try {
+        final content = const JsonEncoder.withIndent(
+          '  ',
+        ).convert(change(jsonDecode(read.data!.content) as List<dynamic>));
+        final write = await writeMessageSnapshot(date, content, read.data!);
+        if (write.isFailure) return WebDavResult.failure(write.error);
+        if (write.data == true) return WebDavResult.success(content);
+      } catch (error) {
+        return WebDavResult.failure(_mapException(error));
+      }
+    }
+    return const WebDavResult.failure(
+      WebDavServerException(
+        message: 'History changed repeatedly',
+        userMessage:
+            'History is busy. Please retry; your change was not saved.',
+      ),
+    );
+  }
+
+  DioException _responseError(Response response) => DioException(
+    requestOptions: response.requestOptions,
+    response: response,
+    type: DioExceptionType.badResponse,
+  );
 
   /// List available message dates.
   ///
@@ -760,6 +866,7 @@ class WebDavService {
     String remotePath,
     String localPath, {
     void Function(int downloaded, int total)? onProgress,
+    CancelToken? cancelToken,
   }) async {
     if (_client == null) {
       return const WebDavResult.failure(
@@ -768,7 +875,12 @@ class WebDavService {
     }
 
     try {
-      await _client!.read2File(remotePath, localPath, onProgress: onProgress);
+      await _client!.read2File(
+        remotePath,
+        localPath,
+        onProgress: onProgress,
+        cancelToken: cancelToken,
+      );
 
       return const WebDavResult.success(true);
     } catch (e) {
@@ -786,6 +898,8 @@ class WebDavService {
   Future<WebDavResult<int>> downloadFolder(
     String remoteFolderName,
     String localFolderPath, {
+    CancelToken? cancelToken,
+    void Function(RemoteFileInfo file, WebDavResult<bool> result)? onFileResult,
     void Function(List<RemoteFileInfo> files)? onFilesCollected,
     void Function(
       String fileName,
@@ -807,7 +921,20 @@ class WebDavService {
 
       // Collect all files to download recursively
       final filesToDownload = <RemoteFileInfo>[];
-      await _collectFilesRecursively(remoteFolderPath, '', filesToDownload);
+      final directories = <String>[''];
+      await _collectFilesRecursively(
+        remoteFolderPath,
+        '',
+        filesToDownload,
+        directories,
+        cancelToken,
+      );
+      for (final directory in directories) {
+        _checkCancelled(cancelToken);
+        await Directory(
+          p.join(localFolderPath, directory),
+        ).create(recursive: true);
+      }
 
       // Notify about files collected
       onFilesCollected?.call(filesToDownload);
@@ -820,7 +947,9 @@ class WebDavService {
 
       // Download each file
       int downloadedCount = 0;
+      final failures = <String>[];
       for (int i = 0; i < filesToDownload.length; i++) {
+        _checkCancelled(cancelToken);
         final fileInfo = filesToDownload[i];
         final localFilePath = p.join(localFolderPath, fileInfo.relativePath);
 
@@ -833,6 +962,7 @@ class WebDavService {
         final result = await downloadFileFromPath(
           fileInfo.remotePath,
           localFilePath,
+          cancelToken: cancelToken,
           onProgress: onProgress != null
               ? (downloaded, total) => onProgress(
                   fileInfo.fileName,
@@ -844,11 +974,22 @@ class WebDavService {
               : null,
         );
 
+        _checkCancelled(cancelToken);
+        onFileResult?.call(fileInfo, result);
         if (result.isSuccess) {
           downloadedCount++;
+        } else {
+          failures.add(fileInfo.relativePath);
         }
       }
-
+      if (failures.isNotEmpty) {
+        return WebDavResult.failure(
+          WebDavFolderException(
+            completed: downloadedCount,
+            failedPaths: failures,
+          ),
+        );
+      }
       return WebDavResult.success(downloadedCount);
     } catch (e) {
       return WebDavResult.failure(_mapException(e));
@@ -860,19 +1001,38 @@ class WebDavService {
     String remotePath,
     String relativePath,
     List<RemoteFileInfo> files,
+    List<String> directories,
+    CancelToken? cancelToken,
   ) async {
-    final items = await _client!.readDir(remotePath);
+    _checkCancelled(cancelToken);
+    final items = await _client!.readDir(remotePath, cancelToken);
+    _checkCancelled(cancelToken);
 
     for (final item in items) {
       final itemName = item.name ?? '';
-      final itemPath = item.path ?? '$remotePath/$itemName';
+      if (itemName.isEmpty ||
+          itemName == '.' ||
+          itemName == '..' ||
+          itemName.contains(RegExp(r'[/\\:]'))) {
+        throw const WebDavConfigException(
+          message: 'Unsafe remote directory entry',
+        );
+      }
+      final itemPath = '$remotePath/$itemName';
       final itemRelativePath = relativePath.isEmpty
           ? itemName
           : '$relativePath/$itemName';
 
       if (item.isDir == true) {
         // Recursively collect files from subdirectory
-        await _collectFilesRecursively(itemPath, itemRelativePath, files);
+        directories.add(itemRelativePath);
+        await _collectFilesRecursively(
+          itemPath,
+          itemRelativePath,
+          files,
+          directories,
+          cancelToken,
+        );
       } else {
         // Add file to list
         files.add(
@@ -885,6 +1045,10 @@ class WebDavService {
         );
       }
     }
+  }
+
+  void _checkCancelled(CancelToken? token) {
+    if (token?.isCancelled == true) throw token!.cancelError!;
   }
 
   // Private helper methods
@@ -948,6 +1112,7 @@ class WebDavService {
   }
 
   WebDavException _mapException(Object error) {
+    if (error is WebDavException) return error;
     if (error is DioException) {
       final statusCode = error.response?.statusCode;
       final message = error.message ?? error.toString();

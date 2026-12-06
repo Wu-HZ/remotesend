@@ -181,8 +181,17 @@ class _TransferQueueScreenState extends ConsumerState<TransferQueueScreen> {
             icon: const Icon(Icons.folder_open),
             tooltip: l10n.openDownloadFolder,
           ),
-          if (uploadState.completedCount + downloadState.completedCount > 0 ||
-              uploadState.failedCount + downloadState.failedCount > 0)
+          if (uploadState.failedCount + downloadState.failedCount > 0)
+            IconButton(
+              key: const ValueKey('transfer-retry-failed'),
+              tooltip: l10n.retryFailed,
+              icon: const Icon(Icons.refresh),
+              onPressed: () {
+                ref.read(uploadQueueProvider.notifier).retryFailed();
+                ref.read(downloadStateProvider.notifier).retryFailed();
+              },
+            ),
+          if (uploadState.completedCount + downloadState.completedCount > 0)
             IconButton(
               onPressed: () => _clearCompleted(uploadState, downloadState),
               icon: const Icon(Icons.clear_all),
@@ -756,6 +765,14 @@ class _TransferQueueScreenState extends ConsumerState<TransferQueueScreen> {
                 color: Theme.of(context).colorScheme.primary,
               ),
             )
+          : item.status == UploadStatus.failed
+          ? IconButton(
+              key: ValueKey('retry-upload-${item.id}'),
+              tooltip: l10n.retry,
+              icon: const Icon(Icons.refresh),
+              onPressed: () =>
+                  ref.read(uploadQueueProvider.notifier).retryFailed(item.id),
+            )
           : null,
     );
   }
@@ -854,6 +871,14 @@ class _TransferQueueScreenState extends ConsumerState<TransferQueueScreen> {
           fontWeight: FontWeight.bold,
           color: Theme.of(context).colorScheme.secondary,
         ),
+      );
+    } else if (item.status == DownloadStatus.failed) {
+      return IconButton(
+        key: ValueKey('retry-download-${item.id}'),
+        tooltip: l10n.retry,
+        icon: const Icon(Icons.refresh),
+        onPressed: () =>
+            ref.read(downloadStateProvider.notifier).retryFailed(item.id),
       );
     } else if (item.status == DownloadStatus.completed) {
       return IconButton(

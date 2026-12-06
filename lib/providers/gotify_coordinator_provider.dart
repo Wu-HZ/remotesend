@@ -538,11 +538,43 @@ class GotifyCoordinatorNotifier extends StateNotifier<GotifyCoordinatorState> {
         );
         return;
       }
-      final localPath = await _ref.read(downloadPathServiceProvider).downloadPath(
-        configuredDirectory: config.downloadLocation,
-        server: server,
-        fileName: fileName,
-      );
+      final localPath = await _ref
+          .read(downloadPathServiceProvider)
+          .downloadPath(
+            configuredDirectory: config.downloadLocation,
+            server: server,
+            fileName: fileName,
+          );
+
+      Future<void> completed() async {
+        if (!mounted) return;
+        final downloaded = File(localPath);
+        if (expectedSize != null && await downloaded.length() != expectedSize) {
+          await downloaded.delete();
+          throw Exception(
+            'Downloaded file size does not match the remote file',
+          );
+        }
+        final cache = _ref.read(downloadCacheProvider.notifier);
+        await cache.ready;
+        if (!mounted) return;
+        await cache.markDownloaded(
+          serverId: server.id,
+          file: remoteFile,
+          localPath: localPath,
+        );
+        _waitingFiles.remove(event.eventId);
+        _fileQueue.removeWhere((queued) => queued.eventId == event.eventId);
+        final transfer = _setTransfer(
+          event.eventId,
+          status: 'completed',
+          localPath: localPath,
+        );
+        state = state.copyWith(lastReceivedFile: transfer, clearError: true);
+        await _gotify.publishFileReceived(event);
+        _downloadedFileEventIds.add(event.eventId);
+        await _acknowledgeFileIfComplete(event);
+      }
 
       _setTransfer(event.eventId, status: 'downloading', localPath: localPath);
       final success = await _ref
@@ -552,36 +584,12 @@ class GotifyCoordinatorNotifier extends StateNotifier<GotifyCoordinatorState> {
             localPath: localPath,
             fileSize: expectedSize ?? 0,
             serviceOverride: serviceOverride,
+            onCompleted: completed,
           );
       if (!mounted) return;
       if (!success) {
         throw Exception('WebDAV download failed');
       }
-
-      final downloaded = File(localPath);
-      if (expectedSize != null && await downloaded.length() != expectedSize) {
-        await downloaded.delete();
-        throw Exception('Downloaded file size does not match the remote file');
-      }
-
-      final cache = _ref.read(downloadCacheProvider.notifier);
-      await cache.ready;
-      if (!mounted) return;
-      await cache.markDownloaded(
-        serverId: server.id,
-        file: remoteFile,
-        localPath: localPath,
-      );
-
-      final completed = _setTransfer(
-        event.eventId,
-        status: 'completed',
-        localPath: localPath,
-      );
-      state = state.copyWith(lastReceivedFile: completed, clearError: true);
-      await _gotify.publishFileReceived(event);
-      _downloadedFileEventIds.add(event.eventId);
-      await _acknowledgeFileIfComplete(event);
     } catch (error) {
       _waitForPolicy(event, error: error.toString());
       state = state.copyWith(lastError: error.toString());

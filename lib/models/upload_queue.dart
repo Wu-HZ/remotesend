@@ -15,6 +15,7 @@ class UploadItem {
   /// Automated jobs stay in the queue on connection errors for API status queries.
   final bool automated;
   final String? serverId;
+  final bool isDirectory;
 
   const UploadItem({
     required this.id,
@@ -27,6 +28,7 @@ class UploadItem {
     this.error,
     this.automated = false,
     this.serverId,
+    this.isDirectory = false,
   });
 
   String get displaySize {
@@ -63,6 +65,7 @@ class UploadItem {
       error: error,
       automated: automated ?? this.automated,
       serverId: serverId ?? this.serverId,
+      isDirectory: isDirectory,
     );
   }
 }
@@ -105,7 +108,9 @@ class UploadQueueState {
 
   /// Get overall progress (0.0 to 1.0).
   double get overallProgress {
-    if (totalBytes == 0) return 0;
+    if (totalBytes == 0) {
+      return items.isNotEmpty && completedCount == items.length ? 1 : 0;
+    }
     return uploadedBytes / totalBytes;
   }
 

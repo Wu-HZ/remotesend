@@ -2,11 +2,13 @@
 
 ## 发布结论：暂缓，不应直接正式发布
 
+> **后续状态**：下述 F01–F16 已在 `1.2.0+23` 源码中按序修复，见 [逐项修复与验证](functional-fixes-build23.md)。本文保留 `271e7df` 时 build 22 的原始缺陷证据；原候选 22 字节未改变，仍不能当作修复包发布。旧错误观察脚本已迁移为 `test/functional_regression_test.dart` 等正确行为回归。
+
 此前 `build22-preflight.md` 的“就绪”只建立在构建、签名、更新和基本收发验收上，**不能代表功能完整、边界逻辑正确**。本轮按实际业务流程审查后，已确认丢历史、串服务器、丢任务、取消不收尾、目录部分失败伪成功等发布阻断项，撤回“可直接发布”的结论。
 
 - 基线：`34c34ea`，应用源码/候选 build 22。
 - 本轮未改业务代码，未重打包、切更新清单或操作用户正在运行的软件。
-- 复现入口：`tools/audits/build22_functional_repros_test.dart`。
+- 原复现入口：`271e7df:tools/audits/build22_functional_repros_test.dart`（仅在该提交历史中保留，已由正确行为回归替代）。
 - 明确含义：该脚本的断言刻意验证**当前错误行为已出现**；运行通过表示缺陷被复现，不是问题已修好。它不属于默认 `test/` 验收套件，修复时应转换为期望正确行为的回归测试。
 - 所有数据为合成数据；配置/prefs/vault 在内存或临时目录；唯一真实网络用例仅访问本机临时 WebDAV HTTP 服务，无真实账号、正文或外网写入。
 
@@ -138,7 +140,9 @@
 命令：
 
 ```sh
-flutter test tools/audits/build22_functional_repros_test.dart --reporter expanded
+# 原错误观察仅见 git show 271e7df:tools/audits/build22_functional_repros_test.dart
+# 当前应运行期望正确行为的回归：
+flutter test test/functional_regression_test.dart --reporter expanded
 ```
 
 17 个观察用例复现 F01–F15（F01 含删除分支，F09 含真实 HTTP 用例）；F16 为入口/调用链审查。真实 HTTP 用例记录了 PROPFIND、两个文件的 OPTIONS/GET 以及第二个 GET 的 503。其余用例通过可控异步调度隔离问题，**不声称实际用户历史已被破坏或在用户服务器上制造过故障**。

@@ -1,26 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../models/server_config.dart';
 import '../models/text_message.dart';
 import '../services/webdav_service.dart';
 import 'config_provider.dart';
 import 'gotify_provider.dart';
 import 'webdav_provider.dart';
 
-/// Provider for the selected date in message history.
-final selectedDateProvider = StateProvider<String>((ref) {
+final selectedDateProvider = StateProvider<String>((ref) => _today());
+String _today() {
   final now = DateTime.now();
   return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-});
+}
 
-/// State for the message history.
 class MessageHistoryState {
   final List<TextMessage> messages;
   final List<String> availableDates;
   final bool isLoading;
   final bool isSending;
   final String? error;
-
   const MessageHistoryState({
     this.messages = const [],
     this.availableDates = const [],
@@ -28,157 +27,144 @@ class MessageHistoryState {
     this.isSending = false,
     this.error,
   });
-
   MessageHistoryState copyWith({
     List<TextMessage>? messages,
     List<String>? availableDates,
     bool? isLoading,
     bool? isSending,
     String? error,
-  }) {
-    return MessageHistoryState(
-      messages: messages ?? this.messages,
-      availableDates: availableDates ?? this.availableDates,
-      isLoading: isLoading ?? this.isLoading,
-      isSending: isSending ?? this.isSending,
-      error: error,
-    );
-  }
+  }) => MessageHistoryState(
+    messages: messages ?? this.messages,
+    availableDates: availableDates ?? this.availableDates,
+    isLoading: isLoading ?? this.isLoading,
+    isSending: isSending ?? this.isSending,
+    error: error,
+  );
 }
 
-/// Notifier for managing message history with WebDAV sync.
 class MessageHistoryNotifier extends StateNotifier<MessageHistoryState> {
+  MessageHistoryNotifier(this._webDavService, this._ref)
+    : super(const MessageHistoryState()) {
+    _ref.listen<ServerConfig?>(activeTextServerProvider, (previous, next) {
+      if (_identity(previous) == _identity(next)) return;
+      ++_source;
+      ++_view;
+      ++_dates;
+      state = const MessageHistoryState();
+    });
+  }
   final WebDavService _webDavService;
   final Ref _ref;
+  int _source = 0, _view = 0, _dates = 0, _writes = 0;
+  Future<void> _writeTail = Future.value();
+  String _identity(ServerConfig? s) =>
+      s == null ? '' : jsonEncode([s.id, s.serverUrl, s.username, s.password]);
+  List<TextMessage> _decode(String content, String name) =>
+      (jsonDecode(content) as List)
+          .map(
+            (json) => TextMessage.fromJson(
+              Map<String, dynamic>.from(json as Map),
+              localName: name,
+            ),
+          )
+          .toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+  bool _current(int source, int view, String date) =>
+      mounted &&
+      source == _source &&
+      view == _view &&
+      _ref.read(selectedDateProvider) == date;
 
-  MessageHistoryNotifier(this._webDavService, this._ref)
-      : super(const MessageHistoryState());
-
-  String _getTodayDate() {
-    final now = DateTime.now();
-    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-  }
-
-  /// Load messages for a specific date from WebDAV.
   Future<void> loadMessagesForDate(String date) async {
-    state = state.copyWith(isLoading: true, error: null);
-
+    final source = _source, view = ++_view;
+    final service = _webDavService.snapshot();
+    state = state.copyWith(isLoading: true);
     try {
-      final result = await _webDavService.readMessagesFile(date);
-
-      if (result.isSuccess) {
-        final jsonContent = result.data ?? '[]';
-        final List<dynamic> jsonList = jsonDecode(jsonContent);
-        final localName = _ref.read(configProvider).valueOrNull?.localName ?? 'Me';
-        final messages = jsonList
-            .map((json) => TextMessage.fromJson(json as Map<String, dynamic>, localName: localName))
-            .toList();
-
-        // Sort by timestamp
-        messages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-
+      final result = await service.readMessagesFile(date);
+      if (!_current(source, view, date)) return;
+      if (result.isFailure) {
         state = state.copyWith(
-          messages: messages,
           isLoading: false,
+          error: result.error?.userMessage,
         );
       } else {
         state = state.copyWith(
+          messages: _decode(
+            result.data ?? '[]',
+            _ref.read(configProvider).valueOrNull?.localName ?? 'Me',
+          ),
           isLoading: false,
-          error: result.error?.userMessage ?? 'Failed to load messages',
         );
       }
-    } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        error: 'Failed to load messages: $e',
-      );
-    }
-  }
-
-  /// Load available dates from WebDAV.
-  Future<void> loadAvailableDates() async {
-    try {
-      final result = await _webDavService.listMessageDates();
-
-      if (result.isSuccess) {
-        final dates = result.data ?? [];
-        // Ensure today is always in the list
-        final today = _getTodayDate();
-        if (!dates.contains(today)) {
-          dates.insert(0, today);
-        }
-        state = state.copyWith(availableDates: dates);
+    } catch (error) {
+      if (_current(source, view, date)) {
+        state = state.copyWith(
+          isLoading: false,
+          error: 'Failed to load messages: $error',
+        );
       }
-    } catch (e) {
-      // Silently fail, keep existing dates
     }
   }
 
-  /// Initialize: load today's messages and available dates.
-  Future<void> initialize() async {
-    final today = _getTodayDate();
-    _ref.read(selectedDateProvider.notifier).state = today;
-
-    await loadMessagesForDate(today);
-    await loadAvailableDates();
+  Future<void> loadAvailableDates() async {
+    final source = _source, request = ++_dates;
+    try {
+      final result = await _webDavService.snapshot().listMessageDates();
+      if (!mounted ||
+          source != _source ||
+          request != _dates ||
+          result.isFailure) {
+        return;
+      }
+      final dates = List<String>.of(result.data ?? []);
+      if (!dates.contains(_today())) dates.insert(0, _today());
+      state = state.copyWith(availableDates: dates);
+    } catch (_) {
+      /* Keep the last successful list. */
+    }
   }
 
-  /// Refresh messages for today's date, switching to today automatically.
+  Future<void> initialize() => refresh();
   Future<void> refresh() async {
-    final today = _getTodayDate();
-    _ref.read(selectedDateProvider.notifier).state = today;
-    await loadMessagesForDate(today);
-    await loadAvailableDates();
+    final date = _today();
+    _ref.read(selectedDateProvider.notifier).state = date;
+    await loadMessagesForDate(date);
+    if (mounted) await loadAvailableDates();
   }
 
-  /// Refresh exactly once after a Gotify notification. Historical changes
-  /// update the available dates without forcing the user away from the date
-  /// currently being viewed.
   Future<List<TextMessage>?> refreshFromRemoteChange(
     String date, {
     WebDavService? serviceOverride,
     bool updateUi = true,
   }) async {
-    final service = serviceOverride ?? _webDavService;
-    final selectedDate = _ref.read(selectedDateProvider);
-    final isSelectedDate = updateUi && selectedDate == date;
-    if (isSelectedDate) {
-      state = state.copyWith(isLoading: true, error: null);
-    }
-
+    final source = _source;
+    final selected = updateUi && _ref.read(selectedDateProvider) == date;
+    final view = selected ? ++_view : _view;
+    final service = (serviceOverride ?? _webDavService).snapshot();
+    if (selected) state = state.copyWith(isLoading: true);
     try {
       final result = await service.readMessagesFile(date);
+      if (!mounted) return null;
       if (result.isFailure) {
-        if (isSelectedDate) {
+        if (selected && _current(source, view, date)) {
           state = state.copyWith(
             isLoading: false,
-            error: result.error?.userMessage ?? 'Failed to load messages',
+            error: result.error?.userMessage,
           );
         }
         return null;
       }
-
-      final jsonContent = result.data ?? '[]';
-      final List<dynamic> jsonList = jsonDecode(jsonContent);
-      final localName =
-          _ref.read(configProvider).valueOrNull?.localName ?? 'Me';
-      final messages = jsonList
-          .map(
-            (json) => TextMessage.fromJson(
-              json as Map<String, dynamic>,
-              localName: localName,
-            ),
-          )
-          .toList()
-        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
-
-      if (isSelectedDate) {
+      final messages = _decode(
+        result.data ?? '[]',
+        _ref.read(configProvider).valueOrNull?.localName ?? 'Me',
+      );
+      if (selected && _current(source, view, date)) {
         state = state.copyWith(messages: messages, isLoading: false);
       }
-      if (updateUi) unawaited(loadAvailableDates());
+      if (updateUi && source == _source) unawaited(loadAvailableDates());
       return messages;
     } catch (error) {
-      if (isSelectedDate) {
+      if (selected && _current(source, view, date)) {
         state = state.copyWith(
           isLoading: false,
           error: 'Failed to load messages: $error',
@@ -188,168 +174,104 @@ class MessageHistoryNotifier extends StateNotifier<MessageHistoryState> {
     }
   }
 
-  /// Send a new message.
-  Future<bool> sendMessage(String content) async {
-    if (content.trim().isEmpty) return false;
-
-    final config = _ref.read(configProvider).valueOrNull;
-    final localName = config?.localName ?? 'Me';
-    final today = _getTodayDate();
-
-    state = state.copyWith(isSending: true, error: null);
-
-    try {
-      // Create local message
-      final message = TextMessage.local(
-        content: content.trim(),
-        senderName: localName,
-      );
-
-      // Read current messages for today
-      final readResult = await _webDavService.readMessagesFile(today);
-      List<TextMessage> todayMessages = [];
-
-      if (readResult.isSuccess) {
-        final jsonContent = readResult.data ?? '[]';
-        final List<dynamic> jsonList = jsonDecode(jsonContent);
-        todayMessages = jsonList
-            .map((json) => TextMessage.fromJson(json as Map<String, dynamic>, localName: localName))
-            .toList();
+  Future<bool> sendMessage(String content) {
+    if (content.trim().isEmpty) return Future.value(false);
+    final name = _ref.read(configProvider).valueOrNull?.localName ?? 'Me';
+    final message = TextMessage.local(
+      content: content.trim(),
+      senderName: name,
+    );
+    return _change((rows) {
+      if (!rows.any((row) => (row as Map)['id'] == message.id)) {
+        rows.add(message.toJson());
       }
+      return rows;
+    }, newMessageId: message.id);
+  }
 
-      // Add new message
-      todayMessages.add(message);
+  Future<bool> deleteMessages(Set<String> messageIds) {
+    if (messageIds.isEmpty) return Future.value(true);
+    if (_ref.read(selectedDateProvider) != _today()) return Future.value(false);
+    final ids = Set<String>.of(messageIds);
+    return _change(
+      (rows) => rows..removeWhere((row) => ids.contains((row as Map)['id'])),
+    );
+  }
 
-      // Sort by timestamp
-      todayMessages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
-
-      // Write back to WebDAV
-      final jsonList = todayMessages.map((m) => m.toJson()).toList();
-      final jsonContent = const JsonEncoder.withIndent('  ').convert(jsonList);
-      final writeResult = await _webDavService.writeMessagesFile(today, jsonContent);
-
-      if (writeResult.isSuccess) {
-        final server = config?.activeTextServer;
-        if (server != null) {
-          await _ref
-              .read(gotifyProvider.notifier)
-              .publishTextChanged(
-                server: server,
-                date: today,
-                newMessageId: message.id,
-              );
+  Future<bool> _change(
+    List<dynamic> Function(List<dynamic>) change, {
+    String? newMessageId,
+  }) {
+    final source = _source, date = _today();
+    final config = _ref.read(configProvider).valueOrNull;
+    final server = config?.activeTextServer;
+    final service = _webDavService.snapshot();
+    ++_writes;
+    state = state.copyWith(isSending: true);
+    final result = Completer<bool>();
+    _writeTail = _writeTail.then((_) async {
+      try {
+        final write = await service.mutateMessages(date, (rows) {
+          // Validate the existing history before ANY write, including deletes.
+          _decode(jsonEncode(rows), config?.localName ?? 'Me');
+          return change(rows);
+        });
+        if (write.isFailure) {
+          if (mounted && source == _source) {
+            state = state.copyWith(
+              error: write.error?.userMessage ?? 'Failed to sync message',
+            );
+          }
+          result.complete(false);
+          return;
         }
-
-        // Update state if viewing today
-        final selectedDate = _ref.read(selectedDateProvider);
-        if (selectedDate == today) {
+        if (mounted &&
+            source == _source &&
+            _ref.read(selectedDateProvider) == date) {
+          ++_view; // A pre-write GET may not replace this committed version.
           state = state.copyWith(
-            messages: todayMessages,
-            isSending: false,
+            messages: _decode(write.data!, config?.localName ?? 'Me'),
+            isLoading: false,
           );
-        } else {
-          state = state.copyWith(isSending: false);
         }
-        return true;
-      } else {
-        state = state.copyWith(
-          isSending: false,
-          error: 'Failed to sync message',
-        );
-        return false;
+        if (mounted && server != null) {
+          // Persistence success is independent of transient notification failure.
+          unawaited(_notify(server, date, newMessageId));
+        }
+        result.complete(true);
+      } catch (error) {
+        if (mounted && source == _source) {
+          state = state.copyWith(error: 'Failed to sync message: $error');
+        }
+        result.complete(false);
+      } finally {
+        --_writes;
+        if (mounted) {
+          state = state.copyWith(isSending: _writes > 0, error: state.error);
+        }
       }
-    } catch (e) {
-      state = state.copyWith(
-        isSending: false,
-        error: 'Failed to send: $e',
-      );
-      return false;
-    }
+    });
+    return result.future;
   }
 
-  /// Clear error state.
-  void clearError() {
-    state = state.copyWith(error: null);
-  }
-
-  /// Delete messages by IDs and sync to WebDAV.
-  Future<bool> deleteMessages(Set<String> messageIds) async {
-    if (messageIds.isEmpty) return true;
-
-    final today = _getTodayDate();
-    final selectedDate = _ref.read(selectedDateProvider);
-
-    // Only allow deleting from today's messages
-    if (selectedDate != today) return false;
-
-    final config = _ref.read(configProvider).valueOrNull;
-    final localName = config?.localName ?? 'Me';
-
-    state = state.copyWith(isSending: true, error: null);
-
+  Future<void> _notify(ServerConfig server, String date, String? id) async {
     try {
-      // Read current messages
-      final readResult = await _webDavService.readMessagesFile(today);
-      List<TextMessage> todayMessages = [];
-
-      if (readResult.isSuccess) {
-        final jsonContent = readResult.data ?? '[]';
-        final List<dynamic> jsonList = jsonDecode(jsonContent);
-        todayMessages = jsonList
-            .map((json) => TextMessage.fromJson(json as Map<String, dynamic>, localName: localName))
-            .toList();
-      }
-
-      // Filter out deleted messages
-      todayMessages.removeWhere((m) => messageIds.contains(m.id));
-
-      // Write back to WebDAV
-      final jsonList = todayMessages.map((m) => m.toJson()).toList();
-      final jsonContent = const JsonEncoder.withIndent('  ').convert(jsonList);
-      final writeResult = await _webDavService.writeMessagesFile(today, jsonContent);
-
-      if (writeResult.isSuccess) {
-        final server = config?.activeTextServer;
-        if (server != null) {
-          await _ref
-              .read(gotifyProvider.notifier)
-              .publishTextChanged(server: server, date: today);
-        }
-
-        state = state.copyWith(
-          messages: todayMessages,
-          isSending: false,
-        );
-        return true;
-      } else {
-        state = state.copyWith(
-          isSending: false,
-          error: 'Failed to sync deletions',
-        );
-        return false;
-      }
-    } catch (e) {
-      state = state.copyWith(
-        isSending: false,
-        error: 'Failed to delete: $e',
-      );
-      return false;
+      await _ref
+          .read(gotifyProvider.notifier)
+          .publishTextChanged(server: server, date: date, newMessageId: id);
+    } catch (_) {
+      /* Gotify owns notification retry. */
     }
   }
+
+  void clearError() => state = state.copyWith();
 }
 
-/// Provider for message history state management (uses Text service).
 final messageHistoryProvider =
-    StateNotifierProvider<MessageHistoryNotifier, MessageHistoryState>((ref) {
-  final webDavService = ref.watch(webDavTextServiceProvider);
-  return MessageHistoryNotifier(webDavService, ref);
-});
-
-/// Provider for local name.
-final localNameProvider = Provider<String>((ref) {
-  final configAsync = ref.watch(configProvider);
-  return configAsync.maybeWhen(
-    data: (config) => config.localName,
-    orElse: () => 'Me',
-  );
-});
+    StateNotifierProvider<MessageHistoryNotifier, MessageHistoryState>(
+      (ref) =>
+          MessageHistoryNotifier(ref.watch(webDavTextServiceProvider), ref),
+    );
+final localNameProvider = Provider<String>(
+  (ref) => ref.watch(configProvider).valueOrNull?.localName ?? 'Me',
+);

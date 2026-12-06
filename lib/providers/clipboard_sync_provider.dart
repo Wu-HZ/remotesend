@@ -85,6 +85,7 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
   ClipboardSyncEngine? _engine;
   bool _initializing = false;
   int _operation = 0;
+  int _pendingRenames = 0;
   AppConfig? _app;
   late Future<void> _desktopQueue = Future<void>.value();
   late Future<void> _desktopShutdown = Future<void>.value();
@@ -365,8 +366,9 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
           await platform.stopAndroid();
           status = const ClipboardSyncStatus();
         }
-        if (saved != null) {
-          // Migrate old snapshots without erasing an enabled choice at startup.
+        if (saved != null && !(status.running && shouldResume)) {
+          // Never overwrite a concurrently stopped native owner's enabled flag.
+          // A running session's name is updated through the atomic native path.
           await platform.save(config);
         }
         if (!mounted) return;
@@ -377,6 +379,9 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
           config: config.copyWith(enabled: alreadyRunning),
           status: status,
         );
+        if (alreadyRunning && saved?.name != current.localName) {
+          await _renameAndroid(current.localName);
+        }
         if (shouldResume && !alreadyRunning) {
           if (_android && !await _canResumeAndroid()) {
             final disabled = config.copyWith(enabled: false);
@@ -437,19 +442,40 @@ class ClipboardSyncController extends StateNotifier<ClipboardSyncUiState> {
         await platform.save(cfg);
       } catch (_) {}
       if (mounted) state = state.copyWith(config: cfg);
+    } else if (old != null && old.name != app.localName) {
+      await _renameAndroid(app.localName);
+    }
+  }
+
+  Future<void> _renameAndroid(String name) async {
+    final token = ++_operation;
+    ++_pendingRenames;
+    try {
+      final updated = await platform.renameAndroid(name);
+      if (mounted && token == _operation && updated != null) {
+        state = state.copyWith(config: updated, clearError: true);
+      }
+    } catch (_) {
+      if (mounted && token == _operation) {
+        state = state.copyWith(error: 'platform_failed');
+      }
+    } finally {
+      --_pendingRenames;
     }
   }
 
   bool _sameTargets(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
+    final left = a.toSet(), right = b.toSet();
+    return left.length == right.length && left.containsAll(right);
   }
 
   void _nativeStatus(ClipboardSyncStatus status) {
     if (!mounted) return;
+    if (_android &&
+        _pendingRenames > 0 &&
+        (status.phase == 'error' || status.phase == 'stopped')) {
+      ++_operation;
+    }
     state = state.copyWith(
       status: status,
       config: status.phase == 'error'

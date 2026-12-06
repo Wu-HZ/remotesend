@@ -5,6 +5,7 @@ import android.content.Context
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 internal object ClipboardSyncStatusBus {
     var status: Map<String, Any> = mapOf("phase" to "stopped", "sent" to 0, "received" to 0, "peers" to 0)
@@ -33,6 +34,21 @@ internal class ClipboardSyncChannel(context: Context, messenger: BinaryMessenger
                 when (call.method) {
                     "load" -> result.success(ClipboardSyncVault.load(app))
                     "save" -> { ClipboardSyncVault.save(app, call.argument<String>("value")!!); result.success(null) }
+                    "rename" -> {
+                        check(!background)
+                        val name = call.argument<String>("name") ?: error("Missing name")
+                        require(name.length <= 128)
+                        val config = ClipboardSyncVault.load(app)?.let(::JSONObject)
+                        if (config == null) result.success(null) else {
+                            config.put("name", name)
+                            val updated = config.toString()
+                            // All native UI/notification operations run on the main thread.
+                            // Never copy an obsolete enabled=true from Dart over native Stop.
+                            ClipboardSyncVault.save(app, updated)
+                            if (config.optBoolean("enabled") && ClipboardSyncService.running) ClipboardSyncService.reconfigure(app)
+                            result.success(updated)
+                        }
+                    }
                     "start" -> { check(!background); ClipboardSyncService.start(app); result.success(null) }
                     "stop" -> { ClipboardSyncService.stop(app); result.success(null) }
                     "abort" -> {

@@ -1935,16 +1935,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (file.path != null) {
         content = await File(file.path!).readAsString();
       } else if (file.bytes != null) {
-        content = String.fromCharCodes(file.bytes!);
+        content = utf8.decode(file.bytes!);
       } else {
         return;
       }
 
       if (!mounted) return;
-      final count = ref.read(configProvider.notifier).importFromString(content);
+      final count = await ref
+          .read(configProvider.notifier)
+          .importFromString(content);
 
       if (!mounted) return;
-      if (count == -1) {
+      if (count == -2) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.failedToSave),
+            backgroundColor: Colors.red,
+          ),
+        );
+      } else if (count == -1) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(l10n.invalidConfigFile),

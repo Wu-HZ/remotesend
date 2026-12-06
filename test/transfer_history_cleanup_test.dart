@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,8 +30,15 @@ class _Record {
 class _UnusedRef extends Fake implements Ref {}
 
 class _Uploads extends UploadQueueNotifier {
-  _Uploads([WebDavService? service, Ref? ref])
-    : super(service ?? WebDavService(), ref ?? _UnusedRef());
+  _Uploads([
+    WebDavService? service,
+    Ref? ref,
+    Duration retention = const Duration(minutes: 5),
+  ]) : super(
+         service ?? WebDavService(),
+         ref ?? _UnusedRef(),
+         historyRetention: retention,
+       );
   void seed(UploadQueueState next) => state = next;
 }
 
@@ -152,6 +160,8 @@ class _Source extends WebDavService {
   Future<WebDavResult<int>> downloadFolder(
     String remoteFolderName,
     String localFolderPath, {
+    CancelToken? cancelToken,
+    void Function(RemoteFileInfo, WebDavResult<bool>)? onFileResult,
     void Function(List<RemoteFileInfo>)? onFilesCollected,
     void Function(String, int, int, int, int)? onProgress,
   }) {
@@ -165,6 +175,15 @@ class _Source extends WebDavService {
         ),
     ]);
     onProgress?.call('first', 1, 2, 10, 10);
+    onFileResult?.call(
+      RemoteFileInfo(
+        remotePath: '$remoteFolderName/first',
+        relativePath: 'first',
+        fileName: 'first',
+        fileSize: 10,
+      ),
+      const WebDavResult.success(true),
+    );
     onProgress?.call('second', 2, 2, 1, 10);
     return folderGate!.future;
   }
@@ -310,7 +329,7 @@ void main() {
     'real upload completion schedules cleanup without opening the queue page',
     (tester) async {
       final provider = StateNotifierProvider<_Uploads, UploadQueueState>(
-        (ref) => _Uploads(_Source(), ref),
+        (ref) => _Uploads(_Source(), ref, const Duration(seconds: 1)),
       );
       final container = ProviderContainer(
         overrides: [
@@ -318,26 +337,25 @@ void main() {
           fileListProvider.overrideWith((ref) => _Files()),
         ],
       );
+      final temp = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('rs_history_upload_'),
+      );
+      addTearDown(() => temp!.delete(recursive: true));
       try {
         final notifier = container.read(provider.notifier);
-        notifier.seed(
-          const UploadQueueState(
-            totalBytes: 10,
-            items: [
-              UploadItem(
-                id: 'pending',
-                localPath: '/local',
-                remotePath: '/remote',
-                fileName: 'file',
-                fileSize: 10,
-              ),
-            ],
-          ),
-        );
-        notifier.retryFailed();
+        await tester.runAsync(() async {
+          final file = File('${temp!.path}/file.txt');
+          await file.writeAsString('0123456789');
+          await notifier.addFiles([file.path]);
+        });
         await tester.pump();
         expect(notifier.state.items.single.status, UploadStatus.completed);
-        await tester.pump(const Duration(minutes: 5));
+        // This enqueue performed real IO in runAsync, so its timer also runs in
+        // the real zone; the default five-minute deadline is covered above.
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1100)),
+        );
+        await tester.pump();
         expect(notifier.state.items, isEmpty);
         expect(notifier.state.statusText, 'Idle');
       } finally {

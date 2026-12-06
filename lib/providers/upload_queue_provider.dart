@@ -1,48 +1,57 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import '../models/server_config.dart';
 import '../models/upload_queue.dart';
 import '../services/webdav_service.dart';
 import '../services/transfer_history_retention.dart';
 import '../services/webdav_exceptions.dart';
-import '../screens/home_screen.dart' show selectedTabProvider;
 import 'config_provider.dart';
 import 'gotify_provider.dart';
 import 'webdav_provider.dart';
-import 'pending_upload_provider.dart';
 
-/// Notifier for managing the upload queue.
+class _UploadSource {
+  _UploadSource(this.service, this.server);
+  final WebDavService service;
+  final ServerConfig? server;
+}
+
 class UploadQueueNotifier extends StateNotifier<UploadQueueState> {
-  final WebDavService _service;
-  final Ref _ref;
-  bool _isRunning = false;
-  DateTime? _lastProgressTime;
-  int _lastUploadedBytes = 0;
-  CancelToken? _cancelToken;
-  int _nextItemId = 0;
-  late final TransferHistoryRetention _historyRetention;
-
-  UploadQueueNotifier(this._service, this._ref)
-    : super(const UploadQueueState()) {
+  UploadQueueNotifier(
+    this._service,
+    this._ref, {
+    Duration historyRetention = const Duration(minutes: 5),
+  }) : super(const UploadQueueState()) {
     _historyRetention = TransferHistoryRetention(
+      retention: historyRetention,
       canPrune: () => !state.isProcessing,
       onExpired: _removeCompleted,
     );
-    addListener((next) {
-      _historyRetention.update(
+    addListener(
+      (next) => _historyRetention.update(
         next.items
-            .where((item) => item.status == UploadStatus.completed)
-            .map((item) => item.id),
-      );
-    }, fireImmediately: false);
+            .where((i) => i.status == UploadStatus.completed)
+            .map((i) => i.id),
+      ),
+      fireImmediately: false,
+    );
   }
+  final WebDavService _service;
+  final Ref _ref;
+  final _sources = <String, _UploadSource>{};
+  int _generation = 0, _nextItemId = 0;
+  bool _running = false;
+  DateTime? _speedTime;
+  int _speedBytes = 0;
+  CancelToken? _cancelToken;
+  late final TransferHistoryRetention _historyRetention;
+  void setAutoCleanupEnabled(bool enabled) =>
+      _historyRetention.setEnabled(enabled);
+  _UploadSource _source() =>
+      _UploadSource(_service.snapshot(), _ref.read(activeFilesServerProvider));
 
-  void setAutoCleanupEnabled(bool enabled) {
-    _historyRetention.setEnabled(enabled);
-  }
-
-  /// Add files to the upload queue.
   Future<void> addFiles(
     List<String> localPaths, {
     String? remoteBasePath,
@@ -50,411 +59,297 @@ class UploadQueueNotifier extends StateNotifier<UploadQueueState> {
     await _enqueueFiles(localPaths, remoteBasePath: remoteBasePath);
   }
 
-  /// Automated uploads keep terminal failures in the queue for status queries.
   Future<String?> addAutomatedFile(
     String path, {
     required String remoteName,
-  }) async {
-    final ids = await _enqueueFiles(
-      [path],
-      remoteName: remoteName,
-      automated: true,
-    );
-    return ids.firstOrNull;
-  }
-
+  }) async => (await _enqueueFiles(
+    [path],
+    remoteName: remoteName,
+    automated: true,
+  )).firstOrNull;
   Future<List<String>> _enqueueFiles(
-    List<String> localPaths, {
+    List<String> paths, {
     String? remoteBasePath,
     String? remoteName,
     bool automated = false,
   }) async {
-    final newItems = <UploadItem>[];
-    final serverId = automated
-        ? _ref.read(activeFilesServerProvider)?.id
-        : null;
-    int addedSize = 0;
-
-    for (final localPath in localPaths) {
-      final file = File(localPath);
-      if (await file.exists()) {
-        final stat = await file.stat();
-        final fileName = remoteName ?? p.basename(localPath);
-        final remotePath = remoteBasePath != null
-            ? '$remoteBasePath/$fileName'
-            : '/RemoteSend/Files/$fileName';
-
-        newItems.add(
-          UploadItem(
-            id: 'upload_${_nextItemId++}',
-            localPath: localPath,
-            remotePath: remotePath,
-            fileName: fileName,
-            fileSize: stat.size,
-            automated: automated,
-            serverId: serverId,
-          ),
-        );
-        addedSize += stat.size;
-      }
-    }
-
-    if (newItems.isNotEmpty) {
-      state = state.copyWith(
-        items: [...state.items, ...newItems],
-        totalBytes: state.totalBytes + addedSize,
+    final source = _source(), generation = _generation;
+    final items = <UploadItem>[];
+    for (final path in paths) {
+      final file = File(path);
+      if (!await file.exists()) continue;
+      final stat = await file.stat();
+      final name = remoteName ?? p.basename(path);
+      items.add(
+        UploadItem(
+          id: 'upload_${_nextItemId++}',
+          localPath: path,
+          remotePath: '${remoteBasePath ?? '/RemoteSend/Files'}/$name',
+          fileName: name,
+          fileSize: stat.size,
+          automated: automated,
+          serverId: source.server?.id,
+        ),
       );
-
-      // Start processing if not already running
-      if (!_isRunning) {
-        _startProcessing();
-      }
     }
-    return newItems.map((item) => item.id).toList();
+    if (!mounted || generation != _generation) return [];
+    _append(items, source);
+    return items.map((i) => i.id).toList();
   }
 
-  /// Add a folder to the upload queue beneath [remoteParentPath] (defaults
-  /// to the Files root), preserving its name and nested directory structure.
   Future<void> addFolder(
     String localFolderPath, {
     String remoteParentPath = '/RemoteSend/Files',
   }) async {
+    final source = _source(), generation = _generation;
     final folder = Directory(localFolderPath);
     if (!await folder.exists()) return;
-
-    final folderName = p.basename(localFolderPath);
-    final remoteBasePath = '$remoteParentPath/$folderName';
-    final newItems = <UploadItem>[];
-    int totalSize = state.totalBytes;
-
-    // First, create the folder structure on the server
-    await _service.createRemoteDirectory(remoteBasePath);
-
-    // Collect all files recursively
-    await for (final entity in folder.list(recursive: true)) {
-      if (entity is File) {
-        final stat = await entity.stat();
-        final relativePath = p
-            .relative(entity.path, from: localFolderPath)
-            .replaceAll('\\', '/');
-        final fileName = p.basename(entity.path);
-        final remotePath = '$remoteBasePath/$relativePath';
-
-        // Ensure parent directory exists on server
-        final parentDir = p.dirname(relativePath);
-        if (parentDir.isNotEmpty && parentDir != '.') {
-          await _service.createRemoteDirectory('$remoteBasePath/$parentDir');
-        }
-
-        newItems.add(
+    final base = '$remoteParentPath/${p.basename(localFolderPath)}';
+    final items = <UploadItem>[];
+    void directory(String local, String remote) => items.add(
+      UploadItem(
+        id: 'upload_${_nextItemId++}',
+        localPath: local,
+        remotePath: remote,
+        fileName: p.basename(local),
+        fileSize: 0,
+        serverId: source.server?.id,
+        isDirectory: true,
+      ),
+    );
+    directory(localFolderPath, base);
+    await for (final entity in folder.list(
+      recursive: true,
+      followLinks: false,
+    )) {
+      final relative = p
+          .relative(entity.path, from: localFolderPath)
+          .replaceAll('\\', '/');
+      if (entity is Directory) {
+        directory(entity.path, '$base/$relative');
+      } else if (entity is File) {
+        items.add(
           UploadItem(
             id: 'upload_${_nextItemId++}',
             localPath: entity.path,
-            remotePath: remotePath,
-            fileName: fileName,
-            fileSize: stat.size,
+            remotePath: '$base/$relative',
+            fileName: p.basename(entity.path),
+            fileSize: (await entity.stat()).size,
+            serverId: source.server?.id,
           ),
         );
-        totalSize += stat.size;
       }
     }
-
-    if (newItems.isNotEmpty) {
-      state = state.copyWith(
-        items: [...state.items, ...newItems],
-        totalBytes: totalSize,
-      );
-
-      // Start processing if not already running
-      if (!_isRunning) {
-        _startProcessing();
-      }
-    }
-  }
-
-  /// Start processing the upload queue.
-  void _startProcessing() {
-    if (_isRunning) return;
-    _cancelToken = null;
-    _isRunning = true;
-    _lastProgressTime = DateTime.now();
-    _lastUploadedBytes = state.uploadedBytes;
-    state = state.copyWith(isProcessing: true, startTime: DateTime.now());
-    _processNext();
-  }
-
-  /// Process the next item in the queue.
-  Future<void> _processNext() async {
-    if (!mounted || !_isRunning) return;
-
-    // Find the next pending item
-    final pendingIndex = state.items.indexWhere(
-      (i) => i.status == UploadStatus.pending,
+    // Parents are created before any child, including entirely empty trees.
+    items.sort(
+      (a, b) => a.isDirectory != b.isDirectory
+          ? (a.isDirectory ? -1 : 1)
+          : a.remotePath.length.compareTo(b.remotePath.length),
     );
-    if (pendingIndex == -1) {
-      // No more items to process
-      _isRunning = false;
-      state = state.copyWith(isProcessing: false, currentSpeed: 0);
-      // Refresh file list when done
-      _ref.read(fileListProvider.notifier).refresh();
+    if (mounted && generation == _generation) _append(items, source);
+  }
+
+  void _append(List<UploadItem> items, _UploadSource source) {
+    if (items.isEmpty) return;
+    for (final i in items) {
+      _sources[i.id] = source;
+    }
+    state = state.copyWith(items: [...state.items, ...items]);
+    _recount();
+    _start();
+  }
+
+  void _update(String id, UploadItem Function(UploadItem) change) {
+    state = state.copyWith(
+      items: state.items.map((i) => i.id == id ? change(i) : i).toList(),
+    );
+    _recount();
+  }
+
+  void _recount() {
+    final total = state.items.fold<int>(0, (n, i) => n + i.fileSize);
+    final done = state.items.fold<int>(
+      0,
+      (n, i) => n + (i.fileSize * i.progress.clamp(0, 1)).round(),
+    );
+    state = state.copyWith(totalBytes: total, uploadedBytes: done);
+  }
+
+  bool _current(int generation) => mounted && generation == _generation;
+  void _start() {
+    if (_running || !state.items.any((i) => i.status == UploadStatus.pending)) {
       return;
     }
+    _running = true;
+    _speedTime = DateTime.now();
+    _speedBytes = state.uploadedBytes;
+    state = state.copyWith(isProcessing: true, startTime: DateTime.now());
+    unawaited(_run(_generation));
+  }
 
-    // Update item status to uploading
-    final items = List<UploadItem>.from(state.items);
-    items[pendingIndex] = items[pendingIndex].copyWith(
-      status: UploadStatus.uploading,
-    );
-    state = state.copyWith(items: items);
-
-    final item = items[pendingIndex];
-
-    _cancelToken = CancelToken();
-
-    final serverBeforeUpload = _ref.read(activeFilesServerProvider);
-    final serverChanged =
-        item.automated && serverBeforeUpload?.id != item.serverId;
-    final result = serverChanged
-        ? const WebDavResult<bool>.failure(
-            WebDavConfigException(
-              message: 'Files server changed before upload',
-              userMessage: 'Files server changed before upload',
-            ),
-          )
-        : await _service.uploadFileToPath(
-            item.localPath,
-            item.remotePath,
-            cancelToken: _cancelToken,
-            onProgress: (progress) {
-              if (!mounted) return;
-
-              // Calculate speed
-              final now = DateTime.now();
-              final itemUploadedBytes = (item.fileSize * progress).round();
-              final totalUploaded = _calculateTotalUploaded(
-                pendingIndex,
-                itemUploadedBytes,
+  Future<void> _run(int generation) async {
+    while (_current(generation)) {
+      final item = state.items
+          .where((i) => i.status == UploadStatus.pending)
+          .firstOrNull;
+      if (item == null) break;
+      final source = _sources[item.id];
+      final token = CancelToken();
+      _cancelToken = token;
+      _update(item.id, (i) => i.copyWith(status: UploadStatus.uploading));
+      WebDavResult<bool> result;
+      try {
+        result = source == null
+            ? const WebDavResult.failure(
+                WebDavConfigException(message: 'Missing upload source'),
+              )
+            : item.isDirectory
+            ? await source.service.createRemoteDirectory(item.remotePath)
+            : await source.service.uploadFileToPath(
+                item.localPath,
+                item.remotePath,
+                cancelToken: token,
+                onProgress: (progress) {
+                  if (!_current(generation)) return;
+                  _update(
+                    item.id,
+                    (i) => i.copyWith(progress: progress.clamp(0, 1)),
+                  );
+                  final now = DateTime.now();
+                  final ms = now.difference(_speedTime ?? now).inMilliseconds;
+                  if (ms >= 300) {
+                    state = state.copyWith(
+                      currentSpeed:
+                          (state.uploadedBytes - _speedBytes).clamp(
+                            0,
+                            state.totalBytes,
+                          ) *
+                          1000 /
+                          ms,
+                    );
+                    _speedTime = now;
+                    _speedBytes = state.uploadedBytes;
+                  }
+                },
               );
-
-              if (_lastProgressTime != null) {
-                final elapsed = now
-                    .difference(_lastProgressTime!)
-                    .inMilliseconds;
-                if (elapsed > 500) {
-                  // Update speed every 500ms
-                  final bytesUploaded = totalUploaded - _lastUploadedBytes;
-                  final speed = bytesUploaded / (elapsed / 1000);
-                  state = state.copyWith(currentSpeed: speed);
-                  _lastProgressTime = now;
-                  _lastUploadedBytes = totalUploaded;
-                }
-              }
-
-              // Update item progress
-              final updatedItems = List<UploadItem>.from(state.items);
-              updatedItems[pendingIndex] = updatedItems[pendingIndex].copyWith(
-                progress: progress,
-              );
-              state = state.copyWith(
-                items: updatedItems,
-                uploadedBytes: totalUploaded,
-              );
-            },
-          );
-
-    _cancelToken = null;
-
-    if (!mounted || !_isRunning) return;
-
-    // Update item status based on result
-    final updatedItems = List<UploadItem>.from(state.items);
-    final server = _ref.read(activeFilesServerProvider);
-    final changedDuringUpload = item.automated && server?.id != item.serverId;
-    if (result.isSuccess && !changedDuringUpload) {
-      updatedItems[pendingIndex] = updatedItems[pendingIndex].copyWith(
-        status: UploadStatus.completed,
-        progress: 1.0,
+      } catch (error) {
+        result = WebDavResult.failure(
+          WebDavUnknownException(
+            message: 'Upload failed',
+            originalError: error,
+          ),
+        );
+      }
+      if (!_current(generation)) return;
+      _cancelToken = null;
+      _update(
+        item.id,
+        (i) => i.copyWith(
+          status: result.isSuccess
+              ? UploadStatus.completed
+              : UploadStatus.failed,
+          progress: result.isSuccess ? 1 : i.progress,
+          error: result.error?.userMessage,
+        ),
       );
-      if (server != null) {
-        await _ref
-            .read(gotifyProvider.notifier)
-            .publishFileReady(
-              server: server,
-              remotePath: item.remotePath,
-              fileName: item.fileName,
-              fileSize: item.fileSize,
-            );
-        if (!mounted || !_isRunning) return;
+      if (result.isSuccess && !item.isDirectory && source?.server != null) {
+        unawaited(_notify(source!.server!, item));
       }
-    } else {
-      updatedItems[pendingIndex] = updatedItems[pendingIndex].copyWith(
-        status: UploadStatus.failed,
-        error: changedDuringUpload
-            ? 'Files server changed during upload; remote result uncertain'
-            : result.error?.userMessage,
-      );
+      // Failures stay bound to their original source, never silently retarget via pending page.
+    }
+    if (!_current(generation)) return;
+    _running = false;
+    state = state.copyWith(isProcessing: false, currentSpeed: 0);
+    unawaited(_refresh());
+  }
 
-      // If the error is connection/auth/timeout-related,
-      // move remaining files to pending upload page as fallback.
-      if (!item.automated && _isConnectionError(result.error)) {
-        final pendingPaths = <String>[];
-        for (final item in updatedItems) {
-          if (item.status == UploadStatus.pending && !item.automated) {
-            pendingPaths.add(item.localPath);
-          }
-        }
-        // Also include the failed item so user can retry it
-        pendingPaths.add(item.localPath);
-
-        if (pendingPaths.isNotEmpty) {
-          _ref.read(pendingUploadProvider.notifier).addFiles(pendingPaths);
-          // Switch to file depot tab so user sees the pending page
-          _ref.read(selectedTabProvider.notifier).state = 1;
-        }
-
-        // Remove these items from the queue
-        final remaining = updatedItems
-            .where(
-              (i) =>
-                  i.status == UploadStatus.completed ||
-                  (i.status == UploadStatus.failed && i.id != item.id) ||
-                  (i.status == UploadStatus.pending && i.automated),
-            )
-            .toList();
-
-        _isRunning = false;
-        if (remaining.isEmpty) {
-          state = state.clear();
-        } else {
-          state = state.copyWith(
-            items: remaining,
-            totalBytes: remaining.fold<int>(0, (sum, i) => sum + i.fileSize),
-            uploadedBytes: remaining
-                .where((i) => i.status == UploadStatus.completed)
-                .fold<int>(0, (sum, i) => sum + i.fileSize),
-            isProcessing: false,
-            currentSpeed: 0,
+  Future<void> _notify(ServerConfig server, UploadItem item) async {
+    try {
+      await _ref
+          .read(gotifyProvider.notifier)
+          .publishFileReady(
+            server: server,
+            remotePath: item.remotePath,
+            fileName: item.fileName,
+            fileSize: item.fileSize,
           );
-        }
-        if (remaining.any((i) => i.status == UploadStatus.pending)) {
-          _startProcessing();
-        }
-        return;
-      }
+    } catch (_) {
+      /* Gotify manages notification failures independently. */
     }
-    state = state.copyWith(items: updatedItems);
-
-    // Process next item
-    _processNext();
   }
 
-  /// Calculate total uploaded bytes including completed items.
-  int _calculateTotalUploaded(int currentIndex, int currentItemUploaded) {
-    int total = 0;
-    for (int i = 0; i < state.items.length; i++) {
-      if (i < currentIndex &&
-          (state.items[i].status == UploadStatus.completed ||
-              state.items[i].status == UploadStatus.failed)) {
-        total += state.items[i].fileSize;
-      } else if (i == currentIndex) {
-        total += currentItemUploaded;
-      }
+  Future<void> _refresh() async {
+    try {
+      if (mounted) await _ref.read(fileListProvider.notifier).refresh();
+    } catch (_) {
+      /* A listing error does not undo an upload. */
     }
-    return total;
   }
 
-  /// Clear completed items from the queue.
-  void clearCompleted() {
-    if (state.isProcessing) return;
-    _removeCompleted(
-      state.items
-          .where((item) => item.status == UploadStatus.completed)
-          .map((item) => item.id)
-          .toSet(),
-    );
-  }
-
+  void clearCompleted() => _removeCompleted(
+    state.items
+        .where((i) => i.status == UploadStatus.completed)
+        .map((i) => i.id)
+        .toSet(),
+  );
   void _removeCompleted(Set<String> ids) {
-    if (!mounted || state.isProcessing || ids.isEmpty) return;
+    if (!mounted || state.isProcessing) return;
+    for (final id in ids) {
+      _sources.remove(id);
+    }
     final remaining = state.items
-        .where(
-          (item) =>
-              item.status != UploadStatus.completed || !ids.contains(item.id),
-        )
+        .where((i) => i.status != UploadStatus.completed || !ids.contains(i.id))
         .toList();
-    if (remaining.length == state.items.length) return;
-    final total = remaining.fold<int>(0, (sum, item) => sum + item.fileSize);
-    final removedBytes = state.items
-        .where(
-          (item) =>
-              ids.contains(item.id) && item.status == UploadStatus.completed,
-        )
-        .fold<int>(0, (sum, item) => sum + item.fileSize);
     state = remaining.isEmpty
         ? state.clear()
-        : state.copyWith(
-            items: remaining,
-            totalBytes: total,
-            uploadedBytes: (state.uploadedBytes - removedBytes).clamp(0, total),
-          );
-    _lastUploadedBytes = state.uploadedBytes;
+        : state.copyWith(items: remaining);
+    _recount();
+  }
+
+  void clearAll() {
+    ++_generation;
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    _running = false;
+    _sources.clear();
+    state = state.clear();
+  }
+
+  void retryFailed([String? id]) {
+    state = state.copyWith(
+      items: state.items
+          .map(
+            (i) => i.status == UploadStatus.failed && (id == null || i.id == id)
+                ? i.copyWith(status: UploadStatus.pending, progress: 0)
+                : i,
+          )
+          .toList(),
+    );
+    _recount();
+    _start();
   }
 
   @override
   void dispose() {
+    ++_generation;
+    _cancelToken?.cancel();
     _historyRetention.dispose();
     super.dispose();
   }
-
-  /// Clear all items from the queue (cancels current upload).
-  void clearAll() {
-    _cancelToken?.cancel();
-    _isRunning = false;
-    state = state.clear();
-  }
-
-  /// Retry failed items.
-  void retryFailed() {
-    final updatedItems = state.items.map((item) {
-      if (item.status == UploadStatus.failed) {
-        return item.copyWith(
-          status: UploadStatus.pending,
-          progress: 0,
-          error: null,
-        );
-      }
-      return item;
-    }).toList();
-
-    state = state.copyWith(items: updatedItems);
-
-    if (!_isRunning &&
-        updatedItems.any((i) => i.status == UploadStatus.pending)) {
-      _startProcessing();
-    }
-  }
-
-  /// Check if an upload failure should fallback to pending page.
-  /// Connection/auth/timeout/server errors all qualify.
-  bool _isConnectionError(WebDavException? error) {
-    if (error == null) return false;
-    // NotFound means the remote folder doesn't exist — that's a
-    // legitimate error we shouldn't fallback for.
-    if (error is WebDavNotFoundException) return false;
-    return true;
-  }
 }
 
-/// Provider for upload queue state management (uses Files service).
 final uploadQueueProvider =
     StateNotifierProvider<UploadQueueNotifier, UploadQueueState>((ref) {
-      final service = ref.watch(webDavFilesServiceProvider);
-      final notifier = UploadQueueNotifier(service, ref);
+      final notifier = UploadQueueNotifier(
+        ref.watch(webDavFilesServiceProvider),
+        ref,
+      );
       notifier.setAutoCleanupEnabled(
         ref.read(autoClearTransferHistoryProvider),
       );
-      ref.listen<bool>(autoClearTransferHistoryProvider, (_, enabled) {
-        notifier.setAutoCleanupEnabled(enabled);
-      });
+      ref.listen<bool>(
+        autoClearTransferHistoryProvider,
+        (_, enabled) => notifier.setAutoCleanupEnabled(enabled),
+      );
       return notifier;
     });

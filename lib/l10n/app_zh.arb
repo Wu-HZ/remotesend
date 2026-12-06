@@ -56,6 +56,7 @@
   "navFiles": "文件",
   "navSettings": "设置",
   "retry": "重试",
+  "downloadAgain": "重新下载",
   "cancel": "取消",
   "save": "保存",
   "delete": "删除",

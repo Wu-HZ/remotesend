@@ -74,6 +74,8 @@ class _Source extends WebDavService {
   Future<WebDavResult<int>> downloadFolder(
     String remoteFolderName,
     String localFolderPath, {
+    CancelToken? cancelToken,
+    void Function(RemoteFileInfo, WebDavResult<bool>)? onFileResult,
     void Function(List<RemoteFileInfo>)? onFilesCollected,
     void Function(String, int, int, int, int)? onProgress,
   }) async {

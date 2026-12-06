@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,8 @@ class _Clipboard extends TextClipboardService {
 class _History extends MessageHistoryNotifier {
   _History(Ref ref) : super(WebDavService(), ref);
   final sent = <String>[];
+  bool result = true;
+  Completer<bool>? gate;
 
   @override
   Future<void> initialize() async {}
@@ -30,7 +33,7 @@ class _History extends MessageHistoryNotifier {
   @override
   Future<bool> sendMessage(String content) async {
     sent.add(content);
-    return true;
+    return gate == null ? result : await gate!.future;
   }
 }
 
@@ -93,6 +96,49 @@ Future<ProviderContainer> _mount(
 }
 
 void main() {
+  testWidgets('F01 failed WebDAV send retains the original draft', (
+    tester,
+  ) async {
+    final container = await _mount(tester, _Clipboard());
+    final history = container.read(messageHistoryProvider.notifier) as _History;
+    history.result = false;
+    await tester.enterText(find.byType(TextField), '  keep failed draft  ');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('webdav-text-send')));
+    await tester.pump();
+    expect(history.sent, ['keep failed draft']);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '  keep failed draft  ',
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+  for (final edited in [false, true]) {
+    testWidgets(
+      'F01 successful WebDAV send clears only its own unchanged draft (edited=$edited)',
+      (tester) async {
+        final container = await _mount(tester, _Clipboard());
+        final history =
+            container.read(messageHistoryProvider.notifier) as _History;
+        history.gate = Completer<bool>();
+        await tester.enterText(find.byType(TextField), 'original draft');
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('webdav-text-send')));
+        await tester.pump();
+        expect(history.sent, ['original draft']);
+        if (edited) {
+          await tester.enterText(find.byType(TextField), 'next draft');
+        }
+        history.gate!.complete(true);
+        await tester.pump();
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          edited ? 'next draft' : '',
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
   testWidgets(
     'global sync stops and excludes temporary auto-send without resuming it later',
     (tester) async {

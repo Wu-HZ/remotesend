@@ -161,6 +161,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get retry => '重试';
 
   @override
+  String get downloadAgain => '重新下载';
+
+  @override
   String get cancel => '取消';
 
   @override

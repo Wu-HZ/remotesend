@@ -1335,14 +1335,14 @@ class _TextBridgeScreenState extends ConsumerState<_TextBridgePage> {
   }
 
   Future<void> _sendMessage() async {
-    final text = widget.realtime
-        ? _textController.text
-        : _textController.text.trim();
+    if (ref.read(textSendingProvider)) return;
+    final draft = _textController.text;
+    final text = widget.realtime ? draft : draft.trim();
     if (text.trim().isEmpty) return;
-    if (!widget.realtime) _textController.clear();
     final sent = await ref.read(textSendControllerProvider).send(text);
     if (!mounted) return;
-    if (widget.realtime && sent && _textController.text == text) {
+    // Both transports keep failed drafts and never erase edits made in flight.
+    if (sent && _textController.text == draft) {
       _textController.clear();
     }
     if (_isExpandedEditorOpen) {

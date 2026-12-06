@@ -114,6 +114,20 @@ class WebDavUnknownException extends WebDavException {
        );
 }
 
+class WebDavFolderException extends WebDavException {
+  WebDavFolderException({
+    required this.completed,
+    required List<String> failedPaths,
+  }) : failedPaths = List.unmodifiable(failedPaths),
+       super(
+         message: 'Folder incomplete',
+         userMessage:
+             'Folder incomplete: $completed succeeded, ${failedPaths.length} failed. Retry failed items.',
+       );
+  final int completed;
+  final List<String> failedPaths;
+}
+
 /// A file is too large for the bounded in-app preview.
 class WebDavPreviewTooLargeException extends WebDavException {
   const WebDavPreviewTooLargeException()

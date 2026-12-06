@@ -13,6 +13,45 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'directory cache invalidates legacy partial records and missing children',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('rs_folder_manifest_');
+      addTearDown(() => dir.delete(recursive: true));
+      final child = File('${dir.path}/nested/file.txt');
+      await child.parent.create(recursive: true);
+      await child.writeAsString('abc');
+      const remote = RemoteFile(
+        name: 'folder',
+        path: '/RemoteSend/Files/folder',
+        isDirectory: true,
+      );
+      final legacy = DownloadCacheState(
+        entries: {
+          DownloadCacheState.keyFor('a', remote): DownloadCacheEntry(
+            localPath: dir.path,
+            isDirectory: true,
+          ),
+        },
+      );
+      expect(legacy.isDownloaded(serverId: 'a', file: remote), false);
+      final cache = DownloadCacheNotifier();
+      addTearDown(cache.dispose);
+      await cache.ready;
+      await cache.markDownloaded(
+        serverId: 'a',
+        file: remote,
+        localPath: dir.path,
+      );
+      expect(cache.state.isDownloaded(serverId: 'a', file: remote), true);
+      final restored = DownloadCacheState.fromJson(cache.state.toJson());
+      expect(restored.isDownloaded(serverId: 'a', file: remote), true);
+      await child.delete();
+      expect(restored.isDownloaded(serverId: 'a', file: remote), false);
+    },
+  );
+
+  test(
     'download cache uses ETag as the authoritative remote version',
     () async {
       final directory = await Directory.systemTemp.createTemp(
